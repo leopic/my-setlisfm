@@ -45,6 +45,16 @@ it('skips the driver status checks', () => {
   ).toEqual(['::error title=Maestro flow failed::Stats (screens in the maestro-output artifact)']);
 });
 
+// Read from the end: a name may hold " (", and a CRLF or colored log must still match.
+it('keeps a name with parentheses, and reads CRLF and colored output', () => {
+  expect(
+    annotate('[Failed] Flow (map) (2m 1s) (boom)\r\n\u001b[31m[Failed]\u001b[0m Stats (5s)\n'),
+  ).toEqual([
+    '::error title=Maestro flow failed::Flow (map): boom (screens in the maestro-output artifact)',
+    '::error title=Maestro flow failed::Stats (screens in the maestro-output artifact)',
+  ]);
+});
+
 it('still says what failed when no flow ran', () => {
   expect(annotate('iOS driver not ready in time')).toEqual([
     "::error title=Maestro run failed::No flow result in the output; see this step's log and the maestro-output artifact.",

@@ -37,6 +37,9 @@ jobs:
     # Linux: free on public repos.
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Warming is only a speed-up for later PRs: a failed warm-up must not turn main's run red.
+    # (A job that calls a workflow can't set this, so it lives here.)
+    continue-on-error: ${{ inputs.warm-cache-only == true }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -235,6 +235,8 @@ describe('e2e-android.yml', () => {
     };
     expect(upload.if).toBe('inputs.warm-cache-only != true');
     expect(workflow.jobs.maestro.if).toBe('inputs.warm-cache-only != true');
+    // A failed warm-up doesn't turn main's run red; a failed PR build still fails.
+    expect(workflow.jobs.build['continue-on-error']).toBe('${{ inputs.warm-cache-only == true }}');
     // The build and the save still run on a miss: that's what warms the cache.
     const save = build.find((s) => s.name === 'Save the native build to the cache') as Step & {
       if?: string;

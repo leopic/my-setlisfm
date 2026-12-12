@@ -8,18 +8,26 @@ set -uo pipefail
 log=$1
 artifact=$2
 
+# The time and the reason are read from the end, so a flow name may hold " (".
+time='\([0-9hms. ]+\)'
+
 found=0
 while IFS= read -r line; do
   line=${line#*\[Failed\] }
-  flow=${line%% (*}
+  flow=$line
   reason=""
-  if [[ $line =~ \)\ \((.*)\)$ ]]; then reason=${BASH_REMATCH[1]}; fi
-  # Annotation text ends at a newline; "%" and ":" in the title would break the command.
+  if [[ $line =~ ^(.*)\ $time\ \((.*)\)$ ]]; then
+    flow=${BASH_REMATCH[1]} reason=${BASH_REMATCH[2]}
+  elif [[ $line =~ ^(.*)\ $time$ ]]; then
+    flow=${BASH_REMATCH[1]}
+  fi
+  # "%" starts an escape in a workflow command's message; a newline would end it.
   flow=${flow//%/%25}
   reason=${reason//%/%25}
   echo "::error title=Maestro flow failed::${flow}${reason:+: $reason} (screens in the $artifact artifact)"
   found=1
-done < <(grep -E '\[Failed\] ' "$log" | grep -v 'xcuitest\|XCUITest driver status')
+  # Color codes and CR first: a terminal-style or CRLF log still matches.
+done < <(sed -E $'s/\x1b\\[[0-9;]*m//g; s/\r$//' "$log" | grep -E '\[Failed\] ' | grep -v 'xcuitest\|XCUITest driver status')
 
 if [ "$found" = 0 ]; then
   echo "::error title=Maestro run failed::No flow result in the output; see this step's log and the $artifact artifact."
