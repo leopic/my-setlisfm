@@ -2,8 +2,8 @@
 # Runs the checks CI runs on a PR, so a push fails here in under a minute instead of on CI.
 # The pre-push hook calls it; run it by hand as `scripts/verify.sh`. Like CI, every check
 # runs even after one fails, then a summary lists the failures. workflowPolicy.test.ts keeps
-# this list in step with ci.yml and expo-doctor.yml. Not here: Maestro (simulator; see
-# CLAUDE.md) and the GitHub-side checks (CodeQL, native fingerprint).
+# this list in step with ci.yml (its check and Expo Doctor jobs). Not here: Maestro (simulator;
+# see CLAUDE.md) and the GitHub-side checks (CodeQL, native fingerprints).
 set -u
 
 # Git runs hooks with GIT_DIR and friends set (in a worktree, always). Tests that make their
@@ -93,7 +93,8 @@ if [ "$scope" != ci ]; then
   check Bundle npx expo export --platform all --output-dir "$bundle_dir"
 fi
 
-# Same paths as expo-doctor.yml: it calls the Expo API, so it runs only for dependency changes.
+# Same paths as ci.yml's Expo Doctor job: it calls the Expo API, so it runs only for dependency
+# changes.
 if ! git diff --quiet origin/main... -- package.json yarn.lock app.config.js; then
   check "Expo Doctor" npx expo-doctor
 fi

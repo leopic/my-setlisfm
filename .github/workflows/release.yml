@@ -56,7 +56,7 @@ jobs:
         run: corepack enable
 
       # The fingerprint hashes the native modules autolinking finds in node_modules. Computed
-      # like native-fingerprint.yml, once per platform; each is the runtime version that
+      # like ci.yml's native changes job, once per platform; each is the runtime version that
       # platform's OTA updates match on.
       - name: Compare the native fingerprint with the last release
         id: fingerprint

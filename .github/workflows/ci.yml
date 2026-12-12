@@ -1,6 +1,15 @@
 name: Checks
 
-# A push to main runs it through main.yml, together with what comes after it.
+# Every check a change needs, on PRs and (through main.yml) on each push to main:
+#
+#   What changed? ─→ Expo Doctor (dependency changes)
+#                └─→ E2E Android (native or E2E changes) ←─┐
+#   Native changes (iOS and Android fingerprints, PRs) ─→ E2E iOS (native changes)
+#   Lint, test, typecheck (the required check)
+#   Agent sandbox lock
+#
+# Only "Lint, test, typecheck" is required. The E2E jobs run on PRs only and turn the PR red when
+# they fail, but don't block a merge: read them before merging a native change (CLAUDE.md).
 on:
   pull_request:
     branches: [main]
@@ -9,8 +18,9 @@ on:
 permissions:
   contents: read
 
-# A new push to a PR cancels its older run. Called from main.yml, each run gets its own group:
-# cancelling there would drop a push's whole Main run, with its agent's issue close.
+# A new push to a PR cancels its older run, E2E included. Called from main.yml, each run gets its
+# own group: cancelling there would drop a push's whole Ship main run, with its agent's issue
+# close.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
@@ -139,3 +149,181 @@ jobs:
         run: |
           bash .github/scripts/lock-settings.sh lock /etc/claude-config/claude
           bash .github/scripts/lock-settings.sh verify /etc/claude-config/claude
+
+  # Which kinds of files the change touches. On a PR: the merge commit against its first parent
+  # (main as of the last sync), so main's own changes aren't blamed on the PR. On a push to main:
+  # the push against the commit before it; with none usable (a first or forced push), everything
+  # counts as changed.
+  changes:
+    name: What changed?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      deps: ${{ steps.diff.outputs.deps }}
+      e2e-android: ${{ steps.diff.outputs.e2e-android }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        name: Compare with the base
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then BEFORE=$(git rev-parse HEAD^1); fi
+          # Expo Doctor's files: it calls the Expo API, so it runs only when they change.
+          DEPS="package.json yarn.lock app.config.js"
+          # What Android E2E runs on, besides the app's native code (the fingerprint job sees that).
+          E2E_ANDROID=".github/workflows/e2e-android.yml .github/scripts/swap-android-bundle.sh .maestro"
+          for kind in deps e2e-android; do
+            if [ "$kind" = deps ]; then paths=$DEPS; else paths=$E2E_ANDROID; fi
+            # shellcheck disable=SC2086 # paths is a list.
+            if git cat-file -e "$BEFORE^{commit}" 2>/dev/null && git diff --quiet "$BEFORE" HEAD -- $paths; then
+              echo "$kind=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "$kind=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+  # Catches a dependency drifting off the version the installed SDK pins — the failure mode
+  # behind the gesture-handler and webview bumps that had to be closed by hand.
+  expo-doctor:
+    name: Expo Doctor (dependency changes)
+    needs: changes
+    if: needs.changes.outputs.deps == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Enable Corepack (pins Yarn 4)
+        run: corepack enable
+
+      - name: Find the Yarn cache folder
+        id: yarn-cache
+        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.yarn-cache.outputs.dir }}
+          key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
+          restore-keys: ${{ runner.os }}-yarn-
+
+      - name: Install dependencies (from yarn.lock)
+        run: yarn install --immutable
+
+      - name: Run Expo Doctor
+        run: npx expo-doctor
+
+  # CLAUDE.md requires Maestro for native changes. This compares the PR's iOS and Android native
+  # fingerprints (computed like the E2E workflows' cache keys) with its base; the E2E jobs below
+  # run when one changed, so a native change (a Dependabot Expo bump, say) can't slip through. No
+  # path filter on purpose: native sources come from many places (package.json, lockfile,
+  # config, plugins), and a missed one would silently skip E2E. The job summary lists what
+  # changed. It never turns the PR red itself.
+  native:
+    name: Native changes (iOS and Android fingerprints)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    # Two installs and four fingerprints; past this the job, and Checks, would turn red.
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      ios: ${{ steps.fingerprint.outputs.ios }}
+      android: ${{ steps.fingerprint.outputs.android }}
+
+    steps:
+      # The PR's merge commit: main as of the last sync, plus the PR. Its first parent is the base
+      # to compare against, so native changes that landed on main after the PR was opened aren't
+      # blamed on the PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check out the base
+        run: git -C head worktree add --detach ../base HEAD^1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: head/.nvmrc
+          package-manager-cache: false
+
+      - name: Enable Corepack (pins Yarn 4)
+        run: corepack enable
+
+      # No cache: a cache another run saved could carry code into this job.
+
+      # The fingerprint hashes the native modules autolinking finds in node_modules, so each side
+      # needs its own install. Anything going wrong here (an install, the fingerprint itself)
+      # must not turn the PR red; the summary says the check couldn't run instead.
+      - name: Fingerprint the base and the PR
+        id: fingerprint
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          for side in base head; do
+            (cd "$side" && yarn install --immutable)
+            for platform in ios android; do
+              (cd "$side" && npx @expo/fingerprint fingerprint:generate --platform "$platform" > "../out/$side-$platform.json")
+            done
+          done
+          for platform in ios android; do
+            (cd head && npx @expo/fingerprint fingerprint:diff "../out/base-$platform.json" "../out/head-$platform.json") > "out/diff-$platform.json"
+            if [ "$(jq -r .hash "out/base-$platform.json")" != "$(jq -r .hash "out/head-$platform.json")" ]; then
+              echo "$platform=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+      # main's script, not the PR's copy, so a PR can't simply rewrite what the summary says. Not a
+      # hard boundary: the PR's install already ran in this job and could tamper with git. The
+      # stakes are low, though: a read-only token, no secrets, and only this summary to forge.
+      - name: List the native changes in the summary
+        if: steps.fingerprint.outcome == 'success'
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git -C head fetch --depth=1 origin "$BASE_REF"
+          # Before the script reached main, there's nothing to run: say so, not a failure.
+          if ! git -C head show FETCH_HEAD:.github/scripts/native-fingerprint-summary.mjs > summary.mjs 2>/dev/null; then
+            echo "The summary script isn't on $BASE_REF yet; no list of native changes." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for platform in ios android; do
+            node summary.mjs "$platform" "out/base-$platform.json" "out/head-$platform.json" "out/diff-$platform.json"
+          done >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report a fingerprint failure
+        if: steps.fingerprint.outcome == 'failure'
+        run: echo "The native fingerprints could not be computed; see the step log." >> "$GITHUB_STEP_SUMMARY"
+
+  # A native change needs Maestro before it merges (CLAUDE.md), so the PR runs it here and shows
+  # it in its checks. The PR's code, a read-only token and no secrets.
+  e2e-ios:
+    name: E2E iOS (native changes)
+    needs: native
+    if: needs.native.outputs.ios == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+
+  # Also when the Android E2E setup itself changes (its workflow, the bundle swap, the flows).
+  e2e-android:
+    name: E2E Android (native or E2E changes)
+    needs: [changes, native]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      (needs.native.outputs.android == 'true' || needs.changes.outputs.e2e-android == 'true')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e-android.yml

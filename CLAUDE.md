@@ -40,10 +40,12 @@ Three layers, all required — never bypass any:
   `.github/` or `.eas/` runs only the tests that read those folders and no bundle
   (`.github/scripts/ci-scope.sh`; `verify.sh` asks the same script). The job still runs and
   ends green: it is a required check. Jest and Metro reuse the transform cache the last push to
-  `main` saved (keyed on `yarn.lock`; PRs never save it).
+  `main` saved (keyed on `yarn.lock`; PRs never save it). The same workflow ("Checks") also runs
+  Expo Doctor when `package.json`, `yarn.lock` or `app.config.js` changed, and on PRs compares
+  the iOS and Android native fingerprints and runs E2E for a native change (below).
 - **Ship main** (`.github/workflows/main.yml`): everything a push to `main` starts, as one run:
-  CI, Expo Doctor (when dependencies changed), closing the agent's issue, then the release
-  and its OTA update. The stages are their own workflows, called with `workflow_call`; none
+  Checks (Expo Doctor included), closing the agent's issue, then the release and its OTA
+  update. The stages are their own workflows, called with `workflow_call`; none
   starts on a push by itself (`mainPipeline.test.ts`). CodeQL runs apart (GitHub's default setup).
 
 `prettier/prettier` is an `error` and `yarn lint` runs with `--max-warnings 0`, so a
@@ -60,8 +62,6 @@ The test output also goes to `$TMPDIR/chronicles-verify/<worktree>/test.log`, as
 its end. Node 24 sometimes crashes a Jest worker on macOS (a V8 bug, nodejs/node#64841); when
 that is the only failure, `verify.sh` runs those files once more
 (`scripts/crashed-test-files.mjs`). A failed test still blocks the push.
-
-`expo-doctor` also runs in CI.
 
 React Doctor (`yarn react-doctor`, pinned in `devDependencies`) runs with `--scope changed
 --blocking warning`: a new issue fails the build, old ones in touched files don't. Run the
@@ -143,14 +143,16 @@ Use `useChronicleColors()` for every color value — never hardcode hex. The hoo
 
 ### When to run Maestro
 
-Maestro runs only on PRs that change the iOS native fingerprint; on the others, the headless
-integration tests cover screens and navigation. What only Maestro catches is a Release
+Maestro runs only on PRs that change a native fingerprint (iOS or Android); on the others, the
+headless integration tests cover screens and navigation. What only Maestro catches is a Release
 build that won't launch or crashes natively, so **any native change must pass Maestro both
 locally and on CI before merging**: Expo SDK or `expo-*` bumps, React Native, dependencies
 with native code, `app.config.js` and its plugins, including Dependabot PRs for any of
-these. On such a PR the `Native changes` workflow comments and runs E2E by itself, as
-the `E2E iOS (native changes) / Run Maestro flows (iOS)` check. It isn't a required check: a flaky run doesn't block
-merging, so read it before you merge. E2E builds and tests on two runners, because Maestro's
+these. On such a PR the Checks workflow runs E2E by itself, as the
+`E2E iOS (native changes)` and `E2E Android (native or E2E changes)` checks; the
+`Native changes` job summary lists what changed. Android E2E also runs when its own setup
+changes (`e2e-android.yml`, the bundle swap, `.maestro/`). The E2E checks aren't required: a
+flaky run doesn't block merging, so read them before you merge. E2E builds and tests on two runners, because Maestro's
 driver failed far more often on the runner that had just built the app.
 
 - Locally: `yarn test:e2e` needs a booted simulator with the app installed and launched
@@ -158,7 +160,8 @@ driver failed far more often on the runner that had just built the app.
   With more than one booted simulator that has the app, the scripts stop and list them; pick
   one with `SIMULATOR_UDID=<udid> yarn test:e2e` (the seed and the flows use the same one).
 - On CI: runs by itself on a PR with a native change; on any other branch,
-  `gh workflow run e2e.yml --ref <branch>`. The native build is cached by
+  `gh workflow run e2e.yml --ref <branch>` (iOS) or `e2e-android.yml` (Android). A run started
+  by hand shows in the Actions tab, not in the PR's checks. The native build is cached by
   fingerprint, but caches from a PR branch aren't shared, so the first run on a branch
   usually rebuilds from scratch (~27 min); re-runs on the same branch take ~9 min.
 

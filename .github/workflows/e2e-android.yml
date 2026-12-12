@@ -1,7 +1,8 @@
 name: E2E (Android)
 
 # Runs the seeded Maestro flows against a release APK on an Android emulator, like e2e.yml does
-# on an iOS simulator. By hand on any branch:
+# on an iOS simulator. It runs by itself on PRs that change the Android native fingerprint or
+# this E2E setup (ci.yml's e2e-android job calls it), and by hand on any branch:
 #   gh workflow run e2e-android.yml --ref <branch>
 # The empty-state onboarding flow is left out, as on iOS: it syncs live from setlist.fm.
 on:
