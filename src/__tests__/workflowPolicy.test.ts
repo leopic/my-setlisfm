@@ -35,6 +35,8 @@ type Job = {
   with?: Record<string, unknown>;
   needs?: string | string[];
   secrets?: string | Record<string, string>;
+  outputs?: Record<string, string>;
+  'continue-on-error'?: unknown;
   concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
   steps: Step[];
 };
@@ -929,11 +931,22 @@ describe('ci.yml native changes and E2E', () => {
     expect(JSON.stringify(ci)).not.toContain('secrets.');
   });
 
-  it('fingerprints both platforms, on PRs that can change native code, without git credentials', () => {
+  // On a push to main too: main.yml warms the iOS cache only after an iOS native change.
+  it('fingerprints both platforms when native code can change, without git credentials', () => {
     expect(native.needs).toBe('changes');
-    expect(native.if).toBe(
-      "github.event_name == 'pull_request' && needs.changes.outputs.app == 'true'",
+    expect(native.if).toBe("needs.changes.outputs.app == 'true'");
+    // Against the commit "What changed?" compared with; with none, both count as changed.
+    const base = step(native, 'base');
+    expect(base?.env?.BEFORE).toBe('${{ needs.changes.outputs.before }}');
+    expect(base?.run).toMatch(
+      /if \[ -z "\$BEFORE" \]; then\s*echo "ios=true"[^\n]*\n\s*echo "android=true"[^\n]*\n\s*exit 0/,
     );
+    expect(base?.run).toContain('git -C head worktree add --detach ../base "$BEFORE"');
+    expect(step(native, 'fingerprint')?.if).toBe("steps.base.outputs.ios == ''");
+    expect(native.outputs).toEqual({
+      ios: '${{ steps.fingerprint.outputs.ios || steps.base.outputs.ios }}',
+      android: '${{ steps.fingerprint.outputs.android || steps.base.outputs.android }}',
+    });
     const checkout = native.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
     expect(checkout?.with?.['persist-credentials']).toBe(false);
     const run = step(native, 'fingerprint')?.run ?? '';
@@ -956,11 +969,22 @@ describe('ci.yml native changes and E2E', () => {
     expect(step(native, 'fingerprint')?.['continue-on-error']).toBe(true);
   });
 
-  it('runs iOS E2E when the iOS fingerprint changed', () => {
+  // On PRs only: the fingerprint job now runs on pushes to main too.
+  it('runs iOS E2E on PRs when the iOS fingerprint or its own setup changed', () => {
     const e2e = ci.jobs['e2e-ios'];
     expect(e2e.uses).toBe('./.github/workflows/e2e.yml');
-    expect(e2e.needs).toBe('native');
-    expect(e2e.if).toBe("needs.native.outputs.ios == 'true'");
+    expect(e2e.needs).toEqual(['changes', 'native']);
+    expect(e2e.if).toContain('!cancelled()');
+    expect(e2e.if).toContain("github.event_name == 'pull_request'");
+    expect(e2e.if).toContain("needs.native.outputs.ios == 'true'");
+    expect(e2e.if).toContain("needs.changes.outputs.e2e-ios == 'true'");
+  });
+
+  // The summary reads the PR's base branch; a push has none.
+  it('lists the native changes on PRs only', () => {
+    expect(step(native, 'List the native changes in the summary')?.if).toBe(
+      "steps.fingerprint.outcome == 'success' && github.event_name == 'pull_request'",
+    );
   });
 
   it('runs Android E2E on PRs when the Android fingerprint or its own setup changed', () => {
@@ -1021,6 +1045,34 @@ describe('e2e.yml', () => {
     const runs = e2e.jobs.maestro.steps.map((s) => s.run ?? '').join('\n');
     expect(runs).not.toMatch(/\b(yarn|npm|npx|pnpm|pod)\b/);
     expect(runs).toContain('.maestro/scripts/run-seeded.sh');
+  });
+
+  // main.yml and warm-caches.yml call it with warm-cache-only, so PRs find the app in main's cache.
+  it('only builds and caches the app when warming, with no tests, and never fails its run', () => {
+    const { build, maestro } = e2e.jobs as Record<
+      string,
+      Job & { if?: string; 'continue-on-error'?: unknown }
+    >;
+    expect(
+      (e2e.on.workflow_call as { inputs: Record<string, unknown> }).inputs['warm-cache-only'],
+    ).toMatchObject({
+      type: 'boolean',
+      default: false,
+    });
+    const byName = (name: string) => build.steps.find((s) => s.name === name);
+    const restore = byName('Restore the cached native build');
+    expect(restore?.with?.['lookup-only']).toBe('${{ inputs.warm-cache-only == true }}');
+    expect(byName("Swap this commit's JS into the cached app")?.if).toBe(
+      "steps.app-cache.outputs.cache-hit == 'true' && inputs.warm-cache-only != true",
+    );
+    expect(byName('Pack the app')?.if).toBe('inputs.warm-cache-only != true');
+    expect(byName('Upload the app for the test job')?.if).toBe('inputs.warm-cache-only != true');
+    expect(maestro.if).toBe('inputs.warm-cache-only != true');
+    // A miss still builds and saves: that's what warms the cache.
+    expect(byName('Save the native build to the cache')?.if).toBe(
+      "steps.app-cache.outputs.cache-hit != 'true'",
+    );
+    expect(build['continue-on-error']).toBe('${{ inputs.warm-cache-only == true }}');
   });
 });
 

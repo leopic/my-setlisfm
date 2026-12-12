@@ -1,0 +1,30 @@
+name: Warm the E2E build caches
+
+# GitHub deletes a cache that nobody used for 7 days, and a runner image with a new Xcode
+# changes the iOS key without any push. Both would make the next E2E PR build from zero
+# (~20 min Android, ~27 min iOS). Every 3 days, and by hand, this checks main's caches and
+# builds only what is missing. A hit is a lookup of a few minutes; a miss builds once.
+on:
+  schedule:
+    # 04:17 UTC, off the hour: scheduled runs at :00 queue the longest.
+    - cron: "17 4 */3 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  android:
+    name: Warm the Android build cache
+    uses: ./.github/workflows/e2e-android.yml
+    with:
+      warm-cache-only: true
+    permissions:
+      contents: read
+
+  ios:
+    name: Warm the iOS build cache
+    uses: ./.github/workflows/e2e.yml
+    with:
+      warm-cache-only: true
+    permissions:
+      contents: read
