@@ -1,5 +1,5 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { parse } from 'yaml';
@@ -9,7 +9,9 @@ import { parse } from 'yaml';
 // checks.
 
 type Job = {
+  name?: string;
   uses?: string;
+  with?: Record<string, unknown>;
   needs?: string | string[];
   if?: string;
   permissions?: Record<string, string>;
@@ -57,7 +59,30 @@ it('releases only after green checks, and never from a cancelled run', () => {
   // Checks succeeds only when each of its jobs, Expo Doctor included, passed or was skipped.
   expect(release.needs).toBe('ci');
   expect(release.if).toBe("!cancelled() && needs.ci.result == 'success'");
-  expect(Object.keys(main.jobs).sort()).toEqual(['ci', 'close-agent-issue', 'release']);
+  expect(Object.keys(main.jobs).sort()).toEqual([
+    'ci',
+    'close-agent-issue',
+    'release',
+    'warm-android-cache',
+  ]);
+});
+
+// PRs read main's caches; main never runs Android E2E, so it warms the APK cache for them.
+it('warms the Android build cache after green checks on a push that can change the app', () => {
+  const warm = main.jobs['warm-android-cache'];
+  expect(warm.uses).toBe('./.github/workflows/e2e-android.yml');
+  expect(warm.with).toEqual({ 'warm-cache-only': true });
+  expect(warm.needs).toBe('ci');
+  expect(warm.if).toBe(
+    "!cancelled() && needs.ci.result == 'success' && needs.ci.outputs.app == 'true'",
+  );
+  expect(warm.secrets).toBeUndefined();
+  expect(warm.permissions).toEqual({ contents: 'read' });
+  // The output main.yml reads comes from "What changed?".
+  const ci = read('ci.yml') as Workflow & {
+    on: { workflow_call: { outputs: Record<string, { value: string }> } };
+  };
+  expect(ci.on.workflow_call.outputs.app.value).toBe('${{ jobs.changes.outputs.app }}');
 });
 
 // Without `inherit` a called job sees none of its environment's secrets (#268). Only the stages
@@ -124,6 +149,7 @@ describe('what changed', () => {
     git('add', '.');
     git('commit', '-qm', 'one');
     const first = git('rev-parse', 'HEAD');
+    mkdirSync(dirname(join(repo, changed)), { recursive: true });
     writeFileSync(join(repo, changed), 'changed');
     git('add', '.');
     git('commit', '-qm', 'two');
@@ -144,25 +170,45 @@ describe('what changed', () => {
   }
 
   it('says true only for the kind of file that changed', () => {
-    expect(deps('package.json', (first) => first)).toEqual(['deps=true', 'e2e-android=false']);
-    expect(deps('README.md', (first) => first)).toEqual(['deps=false', 'e2e-android=false']);
-    expect(deps('.maestro', (first) => first)).toEqual(['deps=false', 'e2e-android=true']);
+    expect(deps('package.json', (first) => first)).toEqual([
+      'app=true',
+      'deps=true',
+      'e2e-android=false',
+    ]);
+    expect(deps('README.md', (first) => first)).toEqual([
+      'app=false',
+      'deps=false',
+      'e2e-android=false',
+    ]);
+    expect(deps('.maestro', (first) => first)).toEqual([
+      'app=true',
+      'deps=false',
+      'e2e-android=true',
+    ]);
+    // CI config can't change native code; it can change Android E2E's setup.
+    expect(deps('.github/workflows/e2e-android.yml', (first) => first)).toEqual([
+      'app=false',
+      'deps=false',
+      'e2e-android=true',
+    ]);
   });
 
   // A PR's checkout is its merge commit: its first parent is main as of the last sync.
   it('compares a PR with its merge commit first parent, not the event', () => {
     expect(deps('package.json', () => 'stale', 'pull_request')).toEqual([
+      'app=true',
       'deps=true',
       'e2e-android=false',
     ]);
     expect(deps('README.md', () => 'stale', 'pull_request')).toEqual([
+      'app=false',
       'deps=false',
       'e2e-android=false',
     ]);
   });
 
   it('says true when there is no usable commit before the push', () => {
-    const all = ['deps=true', 'e2e-android=true'];
+    const all = ['app=true', 'deps=true', 'e2e-android=true'];
     expect(deps('README.md', () => '0000000000000000000000000000000000000000')).toEqual(all);
     expect(deps('README.md', () => '')).toEqual(all);
   });

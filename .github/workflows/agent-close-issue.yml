@@ -43,7 +43,8 @@ jobs:
               and (.head.ref | test("^agent/issue-[0-9]+$")))][0]
             | if . then "head_ref=\(.head.ref)\npr=\(.number)" else empty end' <<< "$pulls")
           if [ -z "$found" ]; then
-            echo "::notice::$SHA merged no agent PR; no issue to close."
+            # The normal case on most pushes: a summary line, not an annotation.
+            echo "$SHA merged no agent PR; no issue to close." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "$found" >> "$GITHUB_OUTPUT"
           fi
@@ -74,14 +75,14 @@ jobs:
         run: |
           set -euo pipefail
           if ! [[ "$HEAD_REF" =~ ^agent/issue-([0-9]+)$ ]]; then
-            echo "::notice::$HEAD_REF is not an agent branch."
+            echo "$HEAD_REF is not an agent branch; nothing to close." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           issue=${BASH_REMATCH[1]}
           # A PR number, or an issue that is gone, is left alone without failing the run.
           if ! state=$(gh api "repos/$GITHUB_REPOSITORY/issues/$issue" \
             --jq 'if .pull_request then "a pull request" else .state end'); then
-            echo "::notice::Issue #$issue could not be read."
+            echo "::warning title=Issue not closed::Issue #$issue could not be read; close it by hand if it is still open."
             exit 0
           fi
           if [ "$state" != "open" ]; then

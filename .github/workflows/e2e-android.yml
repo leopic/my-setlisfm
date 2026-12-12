@@ -5,9 +5,16 @@ name: E2E (Android)
 # this E2E setup (ci.yml's e2e-android job calls it), and by hand on any branch:
 #   gh workflow run e2e-android.yml --ref <branch>
 # The empty-state onboarding flow is left out, as on iOS: it syncs live from setlist.fm.
+# main.yml calls it with warm-cache-only after each push that can change the app: PRs can read
+# main's caches, so a PR that only changes the E2E setup then finds the APK and skips the build.
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      warm-cache-only:
+        description: Only build and cache the APK when the cache has none; no tests.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -93,16 +100,18 @@ jobs:
           IMAGES=$(cd "$RUNNER_TEMP/js/res" && find . -type f | LC_ALL=C sort | xargs -r sha256sum | sha256sum | cut -c1-16)
           echo "key=android-release-apk-x86_64-$HASH-$IMAGES" >> "$GITHUB_OUTPUT"
 
+      # Warming only asks whether the cache has it; nothing to download.
       - name: Restore the cached native build
         id: apk-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: e2e-build/cached.apk
           key: ${{ steps.fingerprint.outputs.key }}
+          lookup-only: ${{ inputs.warm-cache-only == true }}
 
       # A release APK embeds its JS bundle, so a cached build would run stale JS: swap it.
       - name: Swap this commit's JS into the cached APK
-        if: steps.apk-cache.outputs.cache-hit == 'true'
+        if: steps.apk-cache.outputs.cache-hit == 'true' && inputs.warm-cache-only != true
         run: |
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | grep -v -- -rc | sort -V | tail -1)
           .github/scripts/swap-android-bundle.sh e2e-build/cached.apk "$RUNNER_TEMP/js" e2e-build/app-release.apk "$BUILD_TOOLS"
@@ -131,6 +140,7 @@ jobs:
 
       # Handed to the test job, kept for a day.
       - name: Upload the APK for the test job
+        if: inputs.warm-cache-only != true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chronicles-apk
@@ -142,6 +152,7 @@ jobs:
 
   maestro:
     name: Run Maestro flows (Android)
+    if: inputs.warm-cache-only != true
     needs: build
     # A fresh runner: the emulator gets all of it, and "Re-run failed jobs" runs only this job
     # with the same APK, so a flaky run costs minutes, not a build.
@@ -223,6 +234,7 @@ jobs:
             sleep 2
           done
           if [ -z "$booted" ]; then
+            echo "::error title=Emulator did not boot::See this step's log and emulator.log in the maestro-output-android artifact."
             echo "The emulator didn't boot. Its log:" >&2
             tail -100 "$RUNNER_TEMP/emulator.log" >&2
             exit 1
@@ -236,8 +248,12 @@ jobs:
           ANDROID_SERIAL: emulator-5554
           E2E_PLATFORM: android
         run: |
+          set -o pipefail
           .maestro/scripts/install-android.sh "$RUNNER_TEMP/chronicles.apk"
-          .maestro/scripts/run-seeded.sh
+          if ! .maestro/scripts/run-seeded.sh 2>&1 | tee "$RUNNER_TEMP/maestro.txt"; then
+            .maestro/scripts/annotate-failures.sh "$RUNNER_TEMP/maestro.txt" maestro-output-android
+            exit 1
+          fi
 
       - name: Save the emulator log (logcat)
         if: failure()

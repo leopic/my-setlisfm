@@ -14,6 +14,11 @@ on:
   pull_request:
     branches: [main]
   workflow_call:
+    outputs:
+      # Whether the push can change the app (any file but CI config and Markdown): main.yml warms
+      # the Android build cache only then.
+      app:
+        value: ${{ jobs.changes.outputs.app }}
 
 permissions:
   contents: read
@@ -37,7 +42,8 @@ jobs:
           fetch-depth: 0
 
       # A PR that only touches .github/ or .eas/ can't change the app: it runs only the tests that
-      # read those folders and skips the bundle (#356). Every other PR, and every push to main
+      # read those folders and skips the bundle (#356). One that only touches Markdown runs only
+      # the Markdown format check. Every other PR, and every push to main
       # (main.yml), runs it all: a missing or failed scope means "app". The job itself always
       # runs and ends green, since "Lint, test, typecheck" is a required check.
       - name: "Decide what to check: app or CI files only"
@@ -71,7 +77,7 @@ jobs:
       # Each check runs even if an earlier one failed, so a red build reports
       # every problem at once instead of one per push.
       - name: Lint (ESLint)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.scope != 'docs' }}
         run: yarn lint
 
       # ESLint's Prettier rule only sees .ts/.tsx; this keeps CLAUDE.md and the READMEs in shape.
@@ -93,7 +99,7 @@ jobs:
           restore-keys: ${{ runner.os }}-transforms-${{ hashFiles('yarn.lock') }}-
 
       - name: Run tests (Jest)
-        if: ${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}
+        if: ${{ !cancelled() && steps.scope.outputs.scope != 'ci' && steps.scope.outputs.scope != 'docs' }}
         run: yarn test --cacheDirectory "$RUNNER_TEMP/jest-cache"
 
       - name: Run only the tests that read CI files (Jest)
@@ -105,7 +111,7 @@ jobs:
           yarn test --cacheDirectory "$RUNNER_TEMP/jest-cache" $TESTS
 
       - name: Typecheck (tsc)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.scope != 'docs' }}
         run: npx tsc --noEmit
 
       # Fails on React Doctor issues the change adds, warnings included; old issues in
@@ -113,13 +119,13 @@ jobs:
       # `react-doctor-disable-next-line <rule> -- <reason>`. --no-score and
       # --no-supply-chain keep it offline.
       - name: React Doctor (new issues only)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.scope != 'docs' }}
         run: yarn react-doctor --scope changed --base origin/main --blocking warning --no-score --no-supply-chain
 
       # Builds the iOS and Android JavaScript bundles the way an EAS update does. A broken import or
       # a missing asset fails here; tsc and Jest can both miss them.
       - name: Bundle the JS for iOS and Android (expo export)
-        if: ${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}
+        if: ${{ !cancelled() && steps.scope.outputs.scope != 'ci' && steps.scope.outputs.scope != 'docs' }}
         # Metro keeps its cache in the system temp folder: point it at the cached one.
         env:
           TMPDIR: ${{ runner.temp }}
@@ -161,6 +167,7 @@ jobs:
     outputs:
       deps: ${{ steps.diff.outputs.deps }}
       e2e-android: ${{ steps.diff.outputs.e2e-android }}
+      app: ${{ steps.diff.outputs.app }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,6 +184,18 @@ jobs:
           DEPS="package.json yarn.lock app.config.js"
           # What Android E2E runs on, besides the app's native code (the fingerprint job sees that).
           E2E_ANDROID=".github/workflows/e2e-android.yml .github/scripts/swap-android-bundle.sh .maestro"
+          # Native code can change with any file but CI config (.github/, .eas/) and Markdown.
+          app=true
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            app=false
+            while IFS= read -r file; do
+              case $file in
+                .github/* | .eas/* | *.md) ;;
+                *) app=true ;;
+              esac
+            done < <(git diff --name-only --no-renames "$BEFORE" HEAD)
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
           for kind in deps e2e-android; do
             if [ "$kind" = deps ]; then paths=$DEPS; else paths=$E2E_ANDROID; fi
             # shellcheck disable=SC2086 # paths is a list.
@@ -230,7 +249,9 @@ jobs:
   # changed. It never turns the PR red itself.
   native:
     name: Native changes (iOS and Android fingerprints)
-    if: github.event_name == 'pull_request'
+    needs: changes
+    # Skipped when the PR touches only CI config or Markdown: no native source can change.
+    if: github.event_name == 'pull_request' && needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
     # Two installs and four fingerprints; past this the job, and Checks, would turn red.
     timeout-minutes: 25

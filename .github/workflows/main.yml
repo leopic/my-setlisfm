@@ -3,7 +3,8 @@ name: Ship main
 # Everything a push to main starts, in one run and one graph:
 #
 #   Checks (lint, tests, bundle, Expo Doctor on dependency changes) ─→ Release (fingerprint →
-#                                                                        GitHub release → OTA)
+#                                                                  │     GitHub release → OTA)
+#                                                                  └→ Warm the Android build cache
 #   Close the agent's issue
 #
 # The stages are their own workflows, called here (`workflow_call`); Checks also runs on PRs by
@@ -38,6 +39,19 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+
+  # PRs can read main's caches, but main never runs Android E2E: without this, a PR that only
+  # changes the E2E setup or .maestro/ builds the APK from zero (~16 min). With a cache hit this
+  # is a lookup (~3 min); with a miss it builds once, for every PR after it. Linux, so free.
+  warm-android-cache:
+    name: Warm the Android build cache
+    needs: ci
+    if: "!cancelled() && needs.ci.result == 'success' && needs.ci.outputs.app == 'true'"
+    uses: ./.github/workflows/e2e-android.yml
+    with:
+      warm-cache-only: true
+    permissions:
+      contents: read
 
   # After green checks only: Checks succeeds only when each of its jobs passed or was skipped on
   # purpose (Expo Doctor with no dependency change). !cancelled(), not always(): a cancelled run

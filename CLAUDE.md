@@ -37,12 +37,14 @@ Three layers, all required — never bypass any:
 - **CI** (`.github/workflows/ci.yml`): `yarn install --immutable`, then lint, Prettier on
   the Markdown files, tests, `tsc --noEmit`, React Doctor on the changed files and an iOS and
   Android bundle export (`expo export`) on every PR and push to `main`. A PR that only touches
-  `.github/` or `.eas/` runs only the tests that read those folders and no bundle
+  `.github/` or `.eas/` runs only the tests that read those folders and no bundle; one that
+  only touches Markdown runs only the Markdown check
   (`.github/scripts/ci-scope.sh`; `verify.sh` asks the same script). The job still runs and
   ends green: it is a required check. Jest and Metro reuse the transform cache the last push to
   `main` saved (keyed on `yarn.lock`; PRs never save it). The same workflow ("Checks") also runs
   Expo Doctor when `package.json`, `yarn.lock` or `app.config.js` changed, and on PRs compares
-  the iOS and Android native fingerprints and runs E2E for a native change (below).
+  the iOS and Android native fingerprints and runs E2E for a native change (below); a PR that
+  only touches `.github/`, `.eas/` or Markdown skips the fingerprints.
 - **Ship main** (`.github/workflows/main.yml`): everything a push to `main` starts, as one run:
   Checks (Expo Doctor included), closing the agent's issue, then the release and its OTA
   update. The stages are their own workflows, called with `workflow_call`; none
@@ -162,11 +164,14 @@ driver failed far more often on the runner that had just built the app.
 - On CI: runs by itself on a PR with a native change; on any other branch,
   `gh workflow run e2e.yml --ref <branch>` (iOS) or `e2e-android.yml` (Android). A run started
   by hand shows in the Actions tab, not in the PR's checks. The native build is cached by
-  fingerprint, but caches from a PR branch aren't shared, so the first run on a branch
-  usually rebuilds from scratch (~27 min); re-runs on the same branch take ~9 min.
+  fingerprint, but caches from a PR branch aren't shared, so the first iOS run on a branch
+  usually rebuilds from scratch (~27 min); re-runs on the same branch take ~9 min. For Android,
+  `main` warms the cache after each push that can change the app, so a PR whose native code
+  matches `main` (one that only changes the E2E setup, say) finds the APK (~5 min).
 
 A run where no flow executed ("iOS driver not ready in time") is the runner, not the
-app — re-run it. A flow that ran and failed is a real failure.
+app — re-run it. A flow that ran and failed is a real failure. Either way the run page names it:
+`.maestro/scripts/annotate-failures.sh` adds one annotation per failed flow, with Maestro's reason.
 
 ### Driving the app (agent-device)
 

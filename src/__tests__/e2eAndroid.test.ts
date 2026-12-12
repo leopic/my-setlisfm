@@ -177,7 +177,10 @@ describe('e2e-android.yml', () => {
       expect(restore.uses).toMatch(/^actions\/cache\/restore@/);
       expect(save.uses).toMatch(/^actions\/cache\/save@/);
       expect(restore.with?.key).toBe('${{ steps.fingerprint.outputs.key }}');
-      expect(save.with).toEqual(restore.with);
+      const { 'lookup-only': lookupOnly, ...restored } = restore.with ?? {};
+      expect(save.with).toEqual(restored);
+      // Warming main's cache only asks whether the APK is there.
+      expect(lookupOnly).toBe('${{ inputs.warm-cache-only == true }}');
     });
 
     // A changed image keeps its name, so only the key can tell the cached APK is out of date.
@@ -205,7 +208,7 @@ describe('e2e-android.yml', () => {
 
     it('builds and saves only on a miss, and swaps the JS only on a hit', () => {
       expect(byName("Swap this commit's JS into the cached APK").if).toBe(
-        "steps.apk-cache.outputs.cache-hit == 'true'",
+        "steps.apk-cache.outputs.cache-hit == 'true' && inputs.warm-cache-only != true",
       );
       for (const name of [
         'Prebuild Android project',
@@ -219,6 +222,24 @@ describe('e2e-android.yml', () => {
       const upload = build.find((s) => s.uses?.startsWith('actions/upload-artifact@'));
       expect(upload?.with?.path).toBe('e2e-build/app-release.apk');
     });
+  });
+
+  // main.yml calls it with warm-cache-only, so PRs find the APK in main's cache.
+  it('only builds and caches the APK when warming, with no tests', () => {
+    expect(workflow.on.workflow_call.inputs['warm-cache-only']).toMatchObject({
+      type: 'boolean',
+      default: false,
+    });
+    const upload = build.find((s) => s.uses?.startsWith('actions/upload-artifact@')) as Step & {
+      if?: string;
+    };
+    expect(upload.if).toBe('inputs.warm-cache-only != true');
+    expect(workflow.jobs.maestro.if).toBe('inputs.warm-cache-only != true');
+    // The build and the save still run on a miss: that's what warms the cache.
+    const save = build.find((s) => s.name === 'Save the native build to the cache') as Step & {
+      if?: string;
+    };
+    expect(save.if).toBe("steps.apk-cache.outputs.cache-hit != 'true'");
   });
 
   it('runs PR code read-only, with no secrets and no saved token', () => {
