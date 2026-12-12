@@ -1043,6 +1043,17 @@ describe('e2e.yml', () => {
     expect(download?.with?.name).toBe('chronicles-app');
   });
 
+  // A hit must run the same JS a miss would: Xcode bundles unminified with Hermes on, then
+  // compiles to bytecode (react-native-xcode.sh).
+  it('swaps in JS bundled as the Xcode build phase does', () => {
+    const swap = e2e.jobs.build.steps.find(
+      (s) => s.name === "Swap this commit's JS into the cached app",
+    );
+    expect(swap?.run).toContain('--minify false');
+    expect(swap?.run).toContain('--bytecode');
+    expect(swap?.run).toContain('--dev false');
+  });
+
   it('installs nothing from the project in the test job', () => {
     const runs = e2e.jobs.maestro.steps.map((s) => s.run ?? '').join('\n');
     expect(runs).not.toMatch(/\b(yarn|npm|npx|pnpm|pod)\b/);
