@@ -4,7 +4,9 @@ name: Ship main
 #
 #   Checks (lint, tests, bundle, Expo Doctor on dependency changes) ─→ Release (fingerprint →
 #                                                                  │     GitHub release → OTA)
-#                                                                  └→ Warm the Android build cache
+#                                                                  ├→ Warm the Android build cache
+#                                                                  └→ Warm the iOS build cache
+#                                                                     (iOS native change only)
 #   Close the agent's issue
 #
 # The stages are their own workflows, called here (`workflow_call`); Checks also runs on PRs by
@@ -48,6 +50,18 @@ jobs:
     needs: ci
     if: "!cancelled() && needs.ci.result == 'success' && needs.ci.outputs.app == 'true'"
     uses: ./.github/workflows/e2e-android.yml
+    with:
+      warm-cache-only: true
+    permissions:
+      contents: read
+
+  # The same for iOS, but only after an iOS native change: a lookup needs a macOS runner, so it
+  # doesn't run on every push. warm-caches.yml covers the rest (eviction, a new Xcode).
+  warm-ios-cache:
+    name: Warm the iOS build cache
+    needs: ci
+    if: "!cancelled() && needs.ci.result == 'success' && needs.ci.outputs.ios-native == 'true'"
+    uses: ./.github/workflows/e2e.yml
     with:
       warm-cache-only: true
     permissions:

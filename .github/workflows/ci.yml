@@ -3,13 +3,15 @@ name: Checks
 # Every check a change needs, on PRs and (through main.yml) on each push to main:
 #
 #   What changed? ─→ Expo Doctor (dependency changes)
-#                └─→ E2E Android (native or E2E changes) ←─┐
-#   Native changes (iOS and Android fingerprints, PRs) ─→ E2E iOS (native changes)
+#                ├─→ Native changes (iOS and Android fingerprints) ─→ E2E iOS (native or E2E changes)
+#                │                                                  └→ E2E Android (native or E2E changes)
+#                └─→ (each E2E also runs when its own setup changed)
 #   Lint, test, typecheck (the required check)
 #   Agent sandbox lock
 #
 # Only "Lint, test, typecheck" is required. The E2E jobs run on PRs only and turn the PR red when
-# they fail, but don't block a merge: read them before merging a native change (CLAUDE.md).
+# they fail, but don't block a merge: read them before merging a native change (CLAUDE.md). On a
+# push, Native changes only tells main.yml whether to warm the iOS cache, and can't fail Checks.
 on:
   pull_request:
     branches: [main]
@@ -19,6 +21,10 @@ on:
       # the Android build cache only then.
       app:
         value: ${{ jobs.changes.outputs.app }}
+      # Whether the iOS native fingerprint changed: main.yml warms the iOS build cache only then
+      # (a lookup needs a macOS runner).
+      ios-native:
+        value: ${{ jobs.native.outputs.ios }}
 
 permissions:
   contents: read
@@ -167,7 +173,10 @@ jobs:
     outputs:
       deps: ${{ steps.diff.outputs.deps }}
       e2e-android: ${{ steps.diff.outputs.e2e-android }}
+      e2e-ios: ${{ steps.diff.outputs.e2e-ios }}
       app: ${{ steps.diff.outputs.app }}
+      # The commit compared against, or empty when there is none to use: then all says true.
+      before: ${{ steps.diff.outputs.before }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,6 +193,11 @@ jobs:
           DEPS="package.json yarn.lock app.config.js"
           # What Android E2E runs on, besides the app's native code (the fingerprint job sees that).
           E2E_ANDROID=".github/workflows/e2e-android.yml .github/scripts/swap-android-bundle.sh .maestro"
+          # The same for iOS: its workflow (the JS swap lives in it) and the flows.
+          E2E_IOS=".github/workflows/e2e.yml .maestro"
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "before=$(git rev-parse "$BEFORE^{commit}")" >> "$GITHUB_OUTPUT"
+          fi
           # Native code can change with any file but CI config (.github/, .eas/) and Markdown.
           app=true
           if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
@@ -196,8 +210,12 @@ jobs:
             done < <(git diff --name-only --no-renames "$BEFORE" HEAD)
           fi
           echo "app=$app" >> "$GITHUB_OUTPUT"
-          for kind in deps e2e-android; do
-            if [ "$kind" = deps ]; then paths=$DEPS; else paths=$E2E_ANDROID; fi
+          for kind in deps e2e-android e2e-ios; do
+            case $kind in
+              deps) paths=$DEPS ;;
+              e2e-android) paths=$E2E_ANDROID ;;
+              e2e-ios) paths=$E2E_IOS ;;
+            esac
             # shellcheck disable=SC2086 # paths is a list.
             if git cat-file -e "$BEFORE^{commit}" 2>/dev/null && git diff --quiet "$BEFORE" HEAD -- $paths; then
               echo "$kind=false" >> "$GITHUB_OUTPUT"
@@ -250,29 +268,43 @@ jobs:
   native:
     name: Native changes (iOS and Android fingerprints)
     needs: changes
-    # Skipped when the PR touches only CI config or Markdown: no native source can change.
-    if: github.event_name == 'pull_request' && needs.changes.outputs.app == 'true'
+    # Skipped when the change touches only CI config or Markdown: no native source can change.
+    # On a push to main it tells main.yml whether to warm the iOS build cache.
+    if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
     # Two installs and four fingerprints; past this the job, and Checks, would turn red.
     timeout-minutes: 25
+    # On a push it only decides the iOS warm-up: a failure there (a flaky setup-node, say) must
+    # not turn Checks red and hold back the release. On a PR it stays a normal job.
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
     permissions:
       contents: read
     outputs:
-      ios: ${{ steps.fingerprint.outputs.ios }}
-      android: ${{ steps.fingerprint.outputs.android }}
+      ios: ${{ steps.fingerprint.outputs.ios || steps.base.outputs.ios }}
+      android: ${{ steps.fingerprint.outputs.android || steps.base.outputs.android }}
 
     steps:
-      # The PR's merge commit: main as of the last sync, plus the PR. Its first parent is the base
-      # to compare against, so native changes that landed on main after the PR was opened aren't
-      # blamed on the PR.
+      # On a PR, the merge commit: main as of the last sync, plus the PR. Its first parent is the
+      # base to compare against, so native changes that landed on main after the PR was opened
+      # aren't blamed on the PR. On a push, the commit before the push ("What changed?" found it).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: head
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
 
+      # No commit to compare against (a new branch, a force push): both platforms count as changed.
       - name: Check out the base
-        run: git -C head worktree add --detach ../base HEAD^1
+        id: base
+        env:
+          BEFORE: ${{ needs.changes.outputs.before }}
+        run: |
+          if [ -z "$BEFORE" ]; then
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -C head worktree add --detach ../base "$BEFORE"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -289,6 +321,7 @@ jobs:
       # must not turn the PR red; the summary says the check couldn't run instead.
       - name: Fingerprint the base and the PR
         id: fingerprint
+        if: steps.base.outputs.ios == ''
         continue-on-error: true
         run: |
           mkdir -p out
@@ -309,7 +342,7 @@ jobs:
       # hard boundary: the PR's install already ran in this job and could tamper with git. The
       # stakes are low, though: a read-only token, no secrets, and only this summary to forge.
       - name: List the native changes in the summary
-        if: steps.fingerprint.outcome == 'success'
+        if: steps.fingerprint.outcome == 'success' && github.event_name == 'pull_request'
         continue-on-error: true
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -330,10 +363,13 @@ jobs:
 
   # A native change needs Maestro before it merges (CLAUDE.md), so the PR runs it here and shows
   # it in its checks. The PR's code, a read-only token and no secrets.
+  # Also when the iOS E2E setup itself changes (its workflow, the flows).
   e2e-ios:
-    name: E2E iOS (native changes)
-    needs: native
-    if: needs.native.outputs.ios == 'true'
+    name: E2E iOS (native or E2E changes)
+    needs: [changes, native]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      (needs.native.outputs.ios == 'true' || needs.changes.outputs.e2e-ios == 'true')
     permissions:
       contents: read
     uses: ./.github/workflows/e2e.yml

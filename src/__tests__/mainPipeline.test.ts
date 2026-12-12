@@ -64,6 +64,7 @@ it('releases only after green checks, and never from a cancelled run', () => {
     'close-agent-issue',
     'release',
     'warm-android-cache',
+    'warm-ios-cache',
   ]);
 });
 
@@ -83,6 +84,45 @@ it('warms the Android build cache after green checks on a push that can change t
     on: { workflow_call: { outputs: Record<string, { value: string }> } };
   };
   expect(ci.on.workflow_call.outputs.app.value).toBe('${{ jobs.changes.outputs.app }}');
+});
+
+// A lookup on iOS needs a macOS runner: main warms it only after an iOS native change.
+it('warms the iOS build cache after green checks on an iOS native change', () => {
+  const warm = main.jobs['warm-ios-cache'];
+  expect(warm.uses).toBe('./.github/workflows/e2e.yml');
+  expect(warm.with).toEqual({ 'warm-cache-only': true });
+  expect(warm.needs).toBe('ci');
+  expect(warm.if).toBe(
+    "!cancelled() && needs.ci.result == 'success' && needs.ci.outputs.ios-native == 'true'",
+  );
+  expect(warm.secrets).toBeUndefined();
+  expect(warm.permissions).toEqual({ contents: 'read' });
+  const ci = read('ci.yml') as Workflow & {
+    on: { workflow_call: { outputs: Record<string, { value: string }> } };
+  };
+  expect(ci.on.workflow_call.outputs['ios-native'].value).toBe('${{ jobs.native.outputs.ios }}');
+});
+
+// Caches nobody used for 7 days are deleted, and a new Xcode changes the iOS key: a schedule
+// refills both, building only what is missing.
+it('warms both E2E caches on a schedule and by hand', () => {
+  const warm = read('warm-caches.yml') as Workflow & { jobs: Record<string, Job> };
+  expect(Object.keys(warm.on).sort()).toEqual(['schedule', 'workflow_dispatch']);
+  expect(warm.permissions).toEqual({});
+  expect(warm.jobs.android).toMatchObject({
+    uses: './.github/workflows/e2e-android.yml',
+    with: { 'warm-cache-only': true },
+    permissions: { contents: 'read' },
+  });
+  expect(warm.jobs.ios).toMatchObject({
+    uses: './.github/workflows/e2e.yml',
+    with: { 'warm-cache-only': true },
+    permissions: { contents: 'read' },
+  });
+  // Under 7 days between runs, even across a month's end (*/5 restarts on the 1st, so the
+  // longest gap is 26th → 1st of a 30-day month: 5 days).
+  const cron = (warm.on.schedule as { cron: string }[])[0].cron.split(' ');
+  expect(cron[2]).toBe('*/5');
 });
 
 // Without `inherit` a called job sees none of its environment's secrets (#268). Only the stages
@@ -120,6 +160,7 @@ describe('what changed', () => {
     expect(step?.run).toContain(
       'E2E_ANDROID=".github/workflows/e2e-android.yml .github/scripts/swap-android-bundle.sh .maestro"',
     );
+    expect(step?.run).toContain('E2E_IOS=".github/workflows/e2e.yml .maestro"');
   });
 
   // Inside a hook GIT_DIR points at this repo; spawnSync would pass `undefined` as text.
@@ -130,6 +171,8 @@ describe('what changed', () => {
     return env;
   };
 
+  // The base the last deps() run handed on: 'first', or '' when it had none to use.
+  let lastBefore = '';
   // Runs the step in a temp repo with two commits; returns what it wrote.
   function deps(changed: string, before: (first: string) => string, event = 'push') {
     const repo = mkdtempSync(join(tmpdir(), 'main-deps-'));
@@ -166,7 +209,10 @@ describe('what changed', () => {
     });
     const written = readFileSync(output, 'utf8').trim().split('\n');
     rmSync(repo, { recursive: true, force: true });
-    return written;
+    // The base it compared against, as the first commit's name, apart from the yes/no lines.
+    const base = written.find((line) => line.startsWith('before='))?.slice('before='.length);
+    lastBefore = base === first ? 'first' : (base ?? '');
+    return written.filter((line) => !line.startsWith('before='));
   }
 
   it('says true only for the kind of file that changed', () => {
@@ -174,22 +220,34 @@ describe('what changed', () => {
       'app=true',
       'deps=true',
       'e2e-android=false',
+      'e2e-ios=false',
     ]);
+    expect(lastBefore).toBe('first');
     expect(deps('README.md', (first) => first)).toEqual([
       'app=false',
       'deps=false',
       'e2e-android=false',
+      'e2e-ios=false',
     ]);
+    // The flows are both platforms' E2E setup.
     expect(deps('.maestro', (first) => first)).toEqual([
       'app=true',
       'deps=false',
       'e2e-android=true',
+      'e2e-ios=true',
     ]);
-    // CI config can't change native code; it can change Android E2E's setup.
+    // CI config can't change native code; it can change one platform's E2E setup.
     expect(deps('.github/workflows/e2e-android.yml', (first) => first)).toEqual([
       'app=false',
       'deps=false',
       'e2e-android=true',
+      'e2e-ios=false',
+    ]);
+    expect(deps('.github/workflows/e2e.yml', (first) => first)).toEqual([
+      'app=false',
+      'deps=false',
+      'e2e-android=false',
+      'e2e-ios=true',
     ]);
   });
 
@@ -199,17 +257,24 @@ describe('what changed', () => {
       'app=true',
       'deps=true',
       'e2e-android=false',
+      'e2e-ios=false',
     ]);
+    // The fingerprint job compares against the same commit.
+    expect(lastBefore).toBe('first');
     expect(deps('README.md', () => 'stale', 'pull_request')).toEqual([
       'app=false',
       'deps=false',
       'e2e-android=false',
+      'e2e-ios=false',
     ]);
   });
 
   it('says true when there is no usable commit before the push', () => {
-    const all = ['app=true', 'deps=true', 'e2e-android=true'];
+    const all = ['app=true', 'deps=true', 'e2e-android=true', 'e2e-ios=true'];
     expect(deps('README.md', () => '0000000000000000000000000000000000000000')).toEqual(all);
+    // No base handed on: the fingerprint job then counts both platforms as changed.
+    expect(lastBefore).toBe('');
     expect(deps('README.md', () => '')).toEqual(all);
+    expect(lastBefore).toBe('');
   });
 });

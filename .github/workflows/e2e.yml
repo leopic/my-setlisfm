@@ -1,8 +1,8 @@
 name: E2E (iOS)
 
 # Runs the seeded Maestro flows against a Release simulator build. It runs by
-# itself on PRs that change the iOS native fingerprint (ci.yml's e2e-ios job
-# calls it), and by hand on any branch:
+# itself on PRs that change the iOS native fingerprint or this E2E setup (ci.yml's
+# e2e-ios job calls it), and by hand on any branch:
 #   gh workflow run e2e.yml --ref <branch>
 # Other PRs skip it: the headless integration tests (src/__tests__/integration/)
 # cover screens and navigation on every PR.
@@ -13,9 +13,16 @@ name: E2E (iOS)
 # build): a fresh runner for the flows gives every run the conditions of a retry.
 # The empty-state onboarding flow is left out: it syncs live from setlist.fm,
 # which needs a real API key and network access.
+# main.yml (after an iOS native change) and warm-caches.yml (on a schedule) call it with
+# warm-cache-only: PRs can read main's caches, so an E2E-setup PR then finds the app.
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      warm-cache-only:
+        description: Only build and cache the app when the cache has none; no tests.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,6 +54,9 @@ jobs:
     # Caps the cost of a hung build. A full build usually takes ~22 min, but a slow runner
     # took 41 (2026-12-06).
     timeout-minutes: 60
+    # Warming is only a speed-up for later PRs: a failed warm-up must not turn its run red.
+    # (A job that calls a workflow can't set this, so it lives here.)
+    continue-on-error: ${{ inputs.warm-cache-only == true }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,12 +94,14 @@ jobs:
           XCODE=$(xcodebuild -version | head -1 | tr ' ' '-')
           echo "key=ios-release-app-$XCODE-$HASH" >> "$GITHUB_OUTPUT"
 
+      # Warming only asks whether the cache has it; nothing to download.
       - name: Restore the cached native build
         id: app-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: e2e-build/Chronicles.app
           key: ${{ steps.fingerprint.outputs.key }}
+          lookup-only: ${{ inputs.warm-cache-only == true }}
 
       # ios/ is generated (gitignored), so CI creates it from app.config.js.
       - name: Prebuild iOS project
@@ -129,7 +141,7 @@ jobs:
       # expo-constants embeds is rewritten too: its `extra` is not in the
       # fingerprint (fingerprint.config.js).
       - name: Swap this commit's JS into the cached app
-        if: steps.app-cache.outputs.cache-hit == 'true'
+        if: steps.app-cache.outputs.cache-hit == 'true' && inputs.warm-cache-only != true
         run: |
           ENTRY=$(node -e "require('expo/scripts/resolveAppEntry')" "$PWD" ios absolute | tail -n 1)
           npx expo export:embed \
@@ -144,9 +156,11 @@ jobs:
 
       # Handed to the test job, kept for a day. A tarball keeps the bundle's symlinks and modes.
       - name: Pack the app
+        if: inputs.warm-cache-only != true
         run: tar -czf "$RUNNER_TEMP/chronicles-app.tgz" -C e2e-build Chronicles.app
 
       - name: Upload the app for the test job
+        if: inputs.warm-cache-only != true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chronicles-app
@@ -161,6 +175,7 @@ jobs:
   maestro:
     name: Run Maestro flows (iOS)
     needs: build
+    if: inputs.warm-cache-only != true
     # A fresh runner, not the one that built: see the note at the top.
     runs-on: macos-26
     # Caps the cost of a hung simulator.

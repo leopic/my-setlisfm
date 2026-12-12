@@ -151,9 +151,10 @@ build that won't launch or crashes natively, so **any native change must pass Ma
 locally and on CI before merging**: Expo SDK or `expo-*` bumps, React Native, dependencies
 with native code, `app.config.js` and its plugins, including Dependabot PRs for any of
 these. On such a PR the Checks workflow runs E2E by itself, as the
-`E2E iOS (native changes)` and `E2E Android (native or E2E changes)` checks; the
-`Native changes` job summary lists what changed. Android E2E also runs when its own setup
-changes (`e2e-android.yml`, the bundle swap, `.maestro/`). The E2E checks aren't required: a
+`E2E iOS (native or E2E changes)` and `E2E Android (native or E2E changes)` checks; the
+`Native changes` job summary lists what changed. Each E2E also runs when its own setup
+changes: `.maestro/` for both, `e2e.yml` for iOS, `e2e-android.yml` and the bundle swap for
+Android. The E2E checks aren't required: a
 flaky run doesn't block merging, so read them before you merge. E2E builds and tests on two runners, because Maestro's
 driver failed far more often on the runner that had just built the app.
 
@@ -164,10 +165,12 @@ driver failed far more often on the runner that had just built the app.
 - On CI: runs by itself on a PR with a native change; on any other branch,
   `gh workflow run e2e.yml --ref <branch>` (iOS) or `e2e-android.yml` (Android). A run started
   by hand shows in the Actions tab, not in the PR's checks. The native build is cached by
-  fingerprint, but caches from a PR branch aren't shared, so the first iOS run on a branch
-  usually rebuilds from scratch (~27 min); re-runs on the same branch take ~9 min. For Android,
-  `main` warms the cache after each push that can change the app, so a PR whose native code
-  matches `main` (one that only changes the E2E setup, say) finds the APK (~5 min).
+  fingerprint, and caches from a PR branch aren't shared, so `main` keeps both warm: it checks
+  the Android cache after each push that can change the app, and the iOS one after each iOS
+  native change; `warm-caches.yml` checks both every 5 days (GitHub deletes a cache unused
+  for 7 days, and a new Xcode changes the iOS key). Each builds only what is missing. So a PR
+  whose native code matches `main` (one that only changes the E2E setup, say) finds the build
+  (~5 min Android, ~9 min iOS); a native change still builds from scratch (~20 and ~27 min).
 
 A run where no flow executed ("iOS driver not ready in time") is the runner, not the
 app — re-run it. A flow that ran and failed is a real failure. Either way the run page names it:
