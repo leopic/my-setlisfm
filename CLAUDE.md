@@ -167,7 +167,7 @@ driver failed far more often on the runner that had just built the app.
   by hand shows in the Actions tab, not in the PR's checks. The native build is cached by
   fingerprint, and caches from a PR branch aren't shared, so `main` keeps both warm: it checks
   the Android cache after each push that can change the app, and the iOS one after each iOS
-  native change; `warm-caches.yml` checks both every 3 days (GitHub deletes a cache unused
+  native change; `warm-caches.yml` checks both every 5 days (GitHub deletes a cache unused
   for 7 days, and a new Xcode changes the iOS key). Each builds only what is missing. So a PR
   whose native code matches `main` (one that only changes the E2E setup, say) finds the build
   (~5 min Android, ~9 min iOS); a native change still builds from scratch (~20 and ~27 min).

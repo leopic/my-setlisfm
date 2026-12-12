@@ -119,9 +119,10 @@ it('warms both E2E caches on a schedule and by hand', () => {
     with: { 'warm-cache-only': true },
     permissions: { contents: 'read' },
   });
-  // Under 7 days between runs, even across a month's end (*/3 restarts on the 1st).
+  // Under 7 days between runs, even across a month's end (*/5 restarts on the 1st, so the
+  // longest gap is 26th → 1st of a 30-day month: 5 days).
   const cron = (warm.on.schedule as { cron: string }[])[0].cron.split(' ');
-  expect(cron[2]).toBe('*/3');
+  expect(cron[2]).toBe('*/5');
 });
 
 // Without `inherit` a called job sees none of its environment's secrets (#268). Only the stages
