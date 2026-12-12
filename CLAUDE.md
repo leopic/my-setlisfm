@@ -41,7 +41,7 @@ Three layers, all required — never bypass any:
   (`.github/scripts/ci-scope.sh`; `verify.sh` asks the same script). The job still runs and
   ends green: it is a required check. Jest and Metro reuse the transform cache the last push to
   `main` saved (keyed on `yarn.lock`; PRs never save it).
-- **Main** (`.github/workflows/main.yml`): everything a push to `main` starts, as one run:
+- **Ship main** (`.github/workflows/main.yml`): everything a push to `main` starts, as one run:
   CI, Expo Doctor (when dependencies changed), closing the agent's issue, then the release
   and its OTA update. The stages are their own workflows, called with `workflow_call`; none
   starts on a push by itself (`mainPipeline.test.ts`). CodeQL runs apart (GitHub's default setup).
@@ -148,8 +148,8 @@ integration tests cover screens and navigation. What only Maestro catches is a R
 build that won't launch or crashes natively, so **any native change must pass Maestro both
 locally and on CI before merging**: Expo SDK or `expo-*` bumps, React Native, dependencies
 with native code, `app.config.js` and its plugins, including Dependabot PRs for any of
-these. On such a PR the `Native fingerprint` workflow comments and runs E2E by itself, as
-the `E2E / Maestro (iOS)` check. It isn't a required check: a flaky run doesn't block
+these. On such a PR the `Native changes` workflow comments and runs E2E by itself, as
+the `E2E iOS (native changes) / Run Maestro flows (iOS)` check. It isn't a required check: a flaky run doesn't block
 merging, so read it before you merge. E2E builds and tests on two runners, because Maestro's
 driver failed far more often on the runner that had just built the app.
 

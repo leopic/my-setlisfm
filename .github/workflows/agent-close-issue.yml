@@ -1,4 +1,4 @@
-name: Close the agent's issue
+name: "Agent: close the issue when its fix merges"
 
 # GitHub does not close the issue named by "Fixes #N" when Roadie (the fixer App) merges its PR
 # (#270, #273). This closes it once the PR is merged: only for a branch agent/issue-N in this

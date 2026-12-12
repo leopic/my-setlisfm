@@ -169,8 +169,8 @@ describe('e2e-android.yml', () => {
   describe('native build cache', () => {
     type CacheStep = Step & { if?: string };
     const byName = (name: string) => build.find((s) => s.name === name) as CacheStep;
-    const restore = byName('Restore native build');
-    const save = byName('Save native build');
+    const restore = byName('Restore the cached native build');
+    const save = byName('Save the native build to the cache');
     const miss = "steps.apk-cache.outputs.cache-hit != 'true'";
 
     it('saves and restores the same file under the same key', () => {
@@ -182,30 +182,36 @@ describe('e2e-android.yml', () => {
 
     // A changed image keeps its name, so only the key can tell the cached APK is out of date.
     it('keys the cache on the native fingerprint and the bundled images', () => {
-      const run = byName('Fingerprint native build').run ?? '';
+      const run = byName('Fingerprint the native build (cache key)').run ?? '';
       expect(run).toContain('@expo/fingerprint fingerprint:generate --platform android');
       expect(run).toContain('$RUNNER_TEMP/js/res');
       expect(run).toMatch(/key=.*\$HASH-\$IMAGES/);
-      expect(build.indexOf(byName('Bundle JS'))).toBeLessThan(
-        build.indexOf(byName('Fingerprint native build')),
+      expect(build.indexOf(byName("Bundle this commit's JS"))).toBeLessThan(
+        build.indexOf(byName('Fingerprint the native build (cache key)')),
       );
     });
 
     // A hit must run the same JS a miss would: Gradle bundles unminified, then compiles to bytecode.
     it('bundles the JS as Gradle does, into the folder the key and the swap read', () => {
-      const bundle = byName('Bundle JS');
+      const bundle = byName("Bundle this commit's JS");
       expect(bundle.env?.JS).toBe('${{ runner.temp }}/js');
       expect(bundle.run).toContain('--minify false');
       expect(bundle.run).toContain('--bytecode');
       expect(bundle.run).toContain('--assets-dest "$JS/res"');
-      expect(byName('Swap in current JS bundle').run).toContain('"$RUNNER_TEMP/js"');
+      expect(byName("Swap this commit's JS into the cached APK").run).toContain(
+        '"$RUNNER_TEMP/js"',
+      );
     });
 
     it('builds and saves only on a miss, and swaps the JS only on a hit', () => {
-      expect(byName('Swap in current JS bundle').if).toBe(
+      expect(byName("Swap this commit's JS into the cached APK").if).toBe(
         "steps.apk-cache.outputs.cache-hit == 'true'",
       );
-      for (const name of ['Prebuild Android project', 'Build release APK', 'Save native build']) {
+      for (const name of [
+        'Prebuild Android project',
+        'Build release APK',
+        'Save the native build to the cache',
+      ]) {
         expect(byName(name).if).toBe(miss);
       }
       const java = build.find((s) => s.uses?.startsWith('actions/setup-java@')) as CacheStep;
@@ -243,9 +249,9 @@ describe('e2e-android.yml', () => {
 
   // The seed needs adb root, which a google_apis_playstore image refuses.
   it('runs the flows on a rootable emulator, as an emulator serial', () => {
-    const start = steps.find((s) => s.name === 'Start emulator');
+    const start = steps.find((s) => s.name === 'Start the Android emulator');
     expect(start?.env?.IMAGE).toMatch(/;google_apis;/);
-    const flows = steps.find((s) => s.name === 'Run seeded flows');
+    const flows = steps.find((s) => s.name === 'Run the Maestro flows on seeded data');
     expect(flows?.env).toMatchObject({ E2E_PLATFORM: 'android', ANDROID_SERIAL: 'emulator-5554' });
     expect(flows?.run).toContain('.maestro/scripts/run-seeded.sh');
   });

@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   doctor:
-    name: Expo Doctor
+    name: Expo Doctor (dependency changes)
     runs-on: ubuntu-latest
 
     steps:
@@ -34,10 +34,10 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Enable Corepack
+      - name: Enable Corepack (pins Yarn 4)
         run: corepack enable
 
-      - name: Locate Yarn cache
+      - name: Find the Yarn cache folder
         id: yarn-cache
         run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
 
@@ -47,11 +47,11 @@ jobs:
           key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
           restore-keys: ${{ runner.os }}-yarn-
 
-      - name: Install
+      - name: Install dependencies (from yarn.lock)
         run: yarn install --immutable
 
       # Catches a dependency drifting off the version the installed SDK pins —
       # the failure mode behind the gesture-handler and webview bumps that had
       # to be closed by hand.
-      - name: Expo Doctor
+      - name: Run Expo Doctor
         run: npx expo-doctor

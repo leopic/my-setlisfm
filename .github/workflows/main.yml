@@ -1,12 +1,12 @@
-name: Main
+name: Ship main
 
 # Everything a push to main starts, in one run and one graph:
 #
-#   CI ──────────────────────────────┐
-#   Dependency changes → Expo Doctor ┴→ Release (fingerprint → release → OTA update)
+#   Checks ────────────────────────────────────────┐
+#   Did the dependencies change? → Expo Doctor ────┴→ Release (fingerprint → GitHub release → OTA)
 #   Close the agent's issue
 #
-# The stages are their own workflows, called here (`workflow_call`); CI and Expo Doctor also run
+# The stages are their own workflows, called here (`workflow_call`); Checks and Expo Doctor also run
 # on PRs by themselves. CodeQL is not here: GitHub's default setup runs it, outside any workflow
 # file, and it doesn't gate a release.
 on:
@@ -26,7 +26,7 @@ permissions: {}
 
 jobs:
   ci:
-    name: CI
+    name: Checks
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -34,7 +34,7 @@ jobs:
   # expo-doctor calls the Expo API, so it runs only when the push changed the dependencies,
   # the same files expo-doctor.yml watches on PRs.
   changes:
-    name: Dependency changes
+    name: Did the dependencies change?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -59,7 +59,7 @@ jobs:
           fi
 
   expo-doctor:
-    name: Expo Doctor
+    name: Expo Doctor (dependency changes)
     needs: changes
     if: needs.changes.outputs.deps == 'true'
     uses: ./.github/workflows/expo-doctor.yml
@@ -78,7 +78,7 @@ jobs:
   # and its skip must come from a working `changes` job. !cancelled(), not always(): a
   # cancelled run must not release.
   release:
-    name: Release
+    name: "Release: GitHub release + OTA"
     needs: [ci, changes, expo-doctor]
     if: >-
       !cancelled() &&

@@ -178,7 +178,7 @@ describe('release.yml', () => {
   // A merge ships by itself, but only what the installed builds can run.
   describe('OTA job', () => {
     const ota = workflow.jobs.ota;
-    const publish = ota.steps.find((s) => s.name === 'Publish to preview');
+    const publish = ota.steps.find((s) => s.name === 'Publish the OTA update to preview');
     const run = publish?.run ?? '';
 
     it('ships a new release only to the platforms with no native change', () => {
@@ -194,7 +194,9 @@ describe('release.yml', () => {
         ios: '${{ steps.fingerprint.outputs.ios }}',
         android: '${{ steps.fingerprint.outputs.android }}',
       });
-      const fingerprint = workflow.jobs.fingerprint.steps.find((s) => s.name === 'Fingerprint');
+      const fingerprint = workflow.jobs.fingerprint.steps.find(
+        (s) => s.name === 'Compare the native fingerprint with the last release',
+      );
       expect(fingerprint?.run).toContain('for platform in ios android; do');
       expect(fingerprint?.run).toContain('fingerprint:generate --platform "$platform"');
       const create = workflow.jobs.release.steps.find((s) => s.run?.includes('gh release create'));

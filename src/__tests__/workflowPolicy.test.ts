@@ -40,6 +40,12 @@ type Job = {
 };
 type Workflow = { permissions?: unknown; on: Record<string, unknown>; jobs: Record<string, Job> };
 
+// ci.yml's step names, which several tests below look up.
+const SCOPE = 'Decide what to check: app or CI files only';
+const TESTS = 'Run tests (Jest)';
+const CI_TESTS = 'Run only the tests that read CI files (Jest)';
+const BUNDLE = 'Bundle the JS for iOS and Android (expo export)';
+
 const read = (name: string) =>
   parse(readFileSync(join(__dirname, '../../.github/workflows', name), 'utf8')) as Workflow;
 
@@ -796,7 +802,7 @@ describe('scripts/verify.sh', () => {
   const repoFile = (path: string) => readFileSync(join(__dirname, '../..', path), 'utf8');
   const verify = repoFile('scripts/verify.sh');
   // Scope writes GitHub outputs; verify.sh reads the same script's answer itself (below).
-  const setup = ['Enable Corepack', 'Locate Yarn cache', 'Scope'];
+  const setup = ['Enable Corepack (pins Yarn 4)', 'Find the Yarn cache folder', SCOPE];
   // The bundle goes to a temp folder locally, so the output path may differ. Jest's cache folder
   // is CI's cached one; locally Jest picks its own.
   const withoutOutputDir = (command: string) =>
@@ -827,7 +833,7 @@ describe('scripts/verify.sh', () => {
   // A CI-only change runs fewer checks (#356); both sides must ask the same script.
   it('scopes the checks the way CI does', () => {
     const steps = read('ci.yml').jobs.check.steps;
-    const scope = steps.find((step) => step.name === 'Scope');
+    const scope = steps.find((step) => step.name === SCOPE);
     expect(scope).toMatchObject({
       id: 'scope',
       if: "github.event_name == 'pull_request'",
@@ -835,16 +841,14 @@ describe('scripts/verify.sh', () => {
     });
     // Anything but an explicit "ci" runs it all, so a failed scope step can't skip checks.
     const byName = (name: string) => steps.find((step) => step.name === name);
-    expect(byName('Test')?.if).toBe("${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}");
-    expect(byName('Bundle')?.if).toBe("${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}");
-    expect(byName('Test (CI files only)')?.if).toBe(
-      "${{ !cancelled() && steps.scope.outputs.scope == 'ci' }}",
-    );
-    expect(byName('Test (CI files only)')?.env).toEqual({
+    expect(byName(TESTS)?.if).toBe("${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}");
+    expect(byName(BUNDLE)?.if).toBe("${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}");
+    expect(byName(CI_TESTS)?.if).toBe("${{ !cancelled() && steps.scope.outputs.scope == 'ci' }}");
+    expect(byName(CI_TESTS)?.env).toEqual({
       TESTS: '${{ steps.scope.outputs.tests }}',
     });
     // Every other step runs in both scopes.
-    const scoped = ['Scope', 'Test', 'Test (CI files only)', 'Bundle'];
+    const scoped = [SCOPE, TESTS, CI_TESTS, BUNDLE];
     for (const step of steps)
       if (step.run && !scoped.includes(step.name ?? '') && step.if)
         expect(step.if).toBe('${{ !cancelled() }}');
@@ -1328,7 +1332,7 @@ describe('ci.yml transform caches', () => {
     expect(save.if).toContain('success()');
     expect(restore.with?.key).toContain("hashFiles('yarn.lock')");
     expect(steps.indexOf(save)).toBe(steps.length - 1);
-    for (const name of ['Test', 'Test (CI files only)', 'Bundle']) {
+    for (const name of [TESTS, CI_TESTS, BUNDLE]) {
       expect(steps.indexOf(restore)).toBeLessThan(steps.indexOf(byName(name)));
     }
   });
@@ -1350,10 +1354,10 @@ describe('ci.yml transform caches', () => {
     const folders = String(restore.with?.path);
     expect(folders).toContain('${{ runner.temp }}/jest-cache');
     expect(folders).toContain('${{ runner.temp }}/metro-cache');
-    for (const name of ['Test', 'Test (CI files only)']) {
+    for (const name of [TESTS, CI_TESTS]) {
       expect(byName(name).run).toContain('--cacheDirectory "$RUNNER_TEMP/jest-cache"');
     }
     // Metro's cache is <system temp>/metro-cache.
-    expect(byName('Bundle').env?.TMPDIR).toBe('${{ runner.temp }}');
+    expect(byName(BUNDLE).env?.TMPDIR).toBe('${{ runner.temp }}');
   });
 });

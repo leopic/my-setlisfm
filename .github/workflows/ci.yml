@@ -1,4 +1,4 @@
-name: CI
+name: Checks
 
 # A push to main runs it through main.yml, together with what comes after it.
 on:
@@ -30,7 +30,7 @@ jobs:
       # read those folders and skips the bundle (#356). Every other PR, and every push to main
       # (main.yml), runs it all: a missing or failed scope means "app". The job itself always
       # runs and ends green, since "Lint, test, typecheck" is a required check.
-      - name: Scope
+      - name: "Decide what to check: app or CI files only"
         id: scope
         if: github.event_name == 'pull_request'
         run: bash .github/scripts/ci-scope.sh >> "$GITHUB_OUTPUT"
@@ -40,10 +40,10 @@ jobs:
           node-version-file: .nvmrc
 
       # Yarn 4 ships via Corepack, pinned by the packageManager field.
-      - name: Enable Corepack
+      - name: Enable Corepack (pins Yarn 4)
         run: corepack enable
 
-      - name: Locate Yarn cache
+      - name: Find the Yarn cache folder
         id: yarn-cache
         run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
 
@@ -55,17 +55,17 @@ jobs:
 
       # --immutable fails the build if yarn.lock would change, which is what
       # catches a dependency bump that was committed without a lockfile update.
-      - name: Install
+      - name: Install dependencies (from yarn.lock)
         run: yarn install --immutable
 
       # Each check runs even if an earlier one failed, so a red build reports
       # every problem at once instead of one per push.
-      - name: Lint
+      - name: Lint (ESLint)
         if: ${{ !cancelled() }}
         run: yarn lint
 
       # ESLint's Prettier rule only sees .ts/.tsx; this keeps CLAUDE.md and the READMEs in shape.
-      - name: Markdown format
+      - name: Check Markdown format (Prettier)
         if: ${{ !cancelled() }}
         run: npx prettier --check '**/*.md'
 
@@ -82,11 +82,11 @@ jobs:
           key: ${{ runner.os }}-transforms-${{ hashFiles('yarn.lock') }}-${{ github.run_id }}
           restore-keys: ${{ runner.os }}-transforms-${{ hashFiles('yarn.lock') }}-
 
-      - name: Test
+      - name: Run tests (Jest)
         if: ${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}
         run: yarn test --cacheDirectory "$RUNNER_TEMP/jest-cache"
 
-      - name: Test (CI files only)
+      - name: Run only the tests that read CI files (Jest)
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'ci' }}
         env:
           TESTS: ${{ steps.scope.outputs.tests }}
@@ -94,7 +94,7 @@ jobs:
           # shellcheck disable=SC2086 # TESTS is a list of test files.
           yarn test --cacheDirectory "$RUNNER_TEMP/jest-cache" $TESTS
 
-      - name: Typecheck
+      - name: Typecheck (tsc)
         if: ${{ !cancelled() }}
         run: npx tsc --noEmit
 
@@ -108,7 +108,7 @@ jobs:
 
       # Builds the iOS and Android JavaScript bundles the way an EAS update does. A broken import or
       # a missing asset fails here; tsc and Jest can both miss them.
-      - name: Bundle
+      - name: Bundle the JS for iOS and Android (expo export)
         if: ${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}
         # Metro keeps its cache in the system temp folder: point it at the cached one.
         env:
@@ -129,7 +129,7 @@ jobs:
   # are proven to execute here on every PR, not only on the first real agent run on main. The
   # agent job's `agent` environment is main-only, so that path can't run on a branch; this can.
   lock-settings:
-    name: Settings lock
+    name: Agent sandbox lock
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
