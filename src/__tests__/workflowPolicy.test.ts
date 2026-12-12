@@ -797,8 +797,10 @@ describe('scripts/verify.sh', () => {
   const verify = repoFile('scripts/verify.sh');
   // Scope writes GitHub outputs; verify.sh reads the same script's answer itself (below).
   const setup = ['Enable Corepack', 'Locate Yarn cache', 'Scope'];
-  // The bundle goes to a temp folder locally, so the output path may differ.
-  const withoutOutputDir = (command: string) => command.replace(/ --output-dir \S+/, '');
+  // The bundle goes to a temp folder locally, so the output path may differ. Jest's cache folder
+  // is CI's cached one; locally Jest picks its own.
+  const withoutOutputDir = (command: string) =>
+    command.replace(/ --output-dir \S+/, '').replace(/ --cacheDirectory \S+/, '');
   // Shell comments (a shellcheck directive) aren't part of the command.
   const withoutComments = (command: string) =>
     command
@@ -1306,5 +1308,34 @@ describe('OTA platforms', () => {
       expect(exports.length).toBeGreaterThan(0);
       for (const command of exports) expect(command).toBe('expo export --platform all');
     }
+  });
+});
+
+// Jest and Metro reuse main's transform caches. Only main saves them, so a PR can't fill the
+// repo's cache space or seed a cache main then reads.
+describe('ci.yml transform caches', () => {
+  const steps = read('ci.yml').jobs.check.steps;
+  const byName = (name: string) => steps.find((s) => s.name === name) as Step;
+  const restore = byName('Restore Jest and Metro caches');
+  const save = byName('Save Jest and Metro caches');
+
+  it('saves and restores the same folders, saving only outside PRs', () => {
+    expect(restore.uses).toMatch(/^actions\/cache\/restore@/);
+    expect(save.uses).toMatch(/^actions\/cache\/save@/);
+    expect(save.with?.path).toBe(restore.with?.path);
+    expect(save.with?.key).toBe(restore.with?.key);
+    expect(save.if).toContain("github.event_name != 'pull_request'");
+    expect(steps.indexOf(save)).toBe(steps.length - 1);
+  });
+
+  it('points Jest and Metro at the cached folders', () => {
+    const folders = String(restore.with?.path);
+    expect(folders).toContain('${{ runner.temp }}/jest-cache');
+    expect(folders).toContain('${{ runner.temp }}/metro-cache');
+    for (const name of ['Test', 'Test (CI files only)']) {
+      expect(byName(name).run).toContain('--cacheDirectory "$RUNNER_TEMP/jest-cache"');
+    }
+    // Metro's cache is <system temp>/metro-cache.
+    expect(byName('Bundle').env?.TMPDIR).toBe('${{ runner.temp }}');
   });
 });
