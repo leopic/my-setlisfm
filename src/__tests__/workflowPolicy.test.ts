@@ -919,7 +919,8 @@ describe('ci.yml native changes and E2E', () => {
     expect(run).toContain('echo "$platform=true" >> "$GITHUB_OUTPUT"');
   });
 
-  // The PR can change its own copy of the script; the summary runs main's.
+  // The PR can change its own copy of the script; the summary runs main's (a soft boundary: the
+  // PR's install ran in the same job, so it can only forge this summary).
   it("lists the changes with main's script, never turning the PR red", () => {
     const summary = step(native, 'List the native changes in the summary');
     expect(summary?.run).toContain(
@@ -942,6 +943,8 @@ describe('ci.yml native changes and E2E', () => {
     const e2e = ci.jobs['e2e-android'];
     expect(e2e.uses).toBe('./.github/workflows/e2e-android.yml');
     expect(e2e.needs).toEqual(['changes', 'native']);
+    // Runs even when a needed job failed: its own setup changed, whatever the fingerprint did.
+    expect(e2e.if).toContain('!cancelled()');
     expect(e2e.if).toContain("github.event_name == 'pull_request'");
     expect(e2e.if).toContain("needs.native.outputs.android == 'true'");
     expect(e2e.if).toContain("needs.changes.outputs.e2e-android == 'true'");

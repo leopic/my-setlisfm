@@ -38,8 +38,9 @@ function summary(baseHash: string, headHash: string, platform = 'ios') {
   return result.stdout;
 }
 
-it('says nothing when the fingerprint is unchanged', () => {
-  expect(summary('abc1234', 'abc1234')).toBe('');
+// One line, so a summary that ran and found nothing differs from one that never ran.
+it('says so in one line when the fingerprint is unchanged', () => {
+  expect(summary('abc1234', 'abc1234')).toBe('- iOS native fingerprint unchanged.\n\n');
 });
 
 it('says which E2E check runs on the PR and lists the changed sources', () => {

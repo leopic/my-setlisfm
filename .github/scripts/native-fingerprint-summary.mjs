@@ -1,5 +1,5 @@
 // Turns two @expo/fingerprint results (PR base and head) for one platform into the part of the
-// "Native changes" job summary that says E2E runs on the PR and why. Prints nothing when that
+// "Native changes" job summary that says E2E runs on the PR and why, or one line saying that
 // platform's native fingerprint is unchanged.
 //
 // The files come from a job that ran the PR's code, so they are untrusted: only a hex hash,
@@ -24,7 +24,10 @@ const OPS = ['added', 'removed', 'changed'];
 const safeName = (value) =>
   typeof value === 'string' && value.length <= 200 && !/[`\p{Cc}]/u.test(value) ? value : 'unknown';
 
-if (base.hash === head.hash) process.exit(0);
+if (base.hash === head.hash) {
+  process.stdout.write(`- ${PLATFORMS[platform]} native fingerprint unchanged.\n\n`);
+  process.exit(0);
+}
 
 // An SDK bump can touch hundreds of sources; keep the summary readable and
 // well under GitHub's size limit.

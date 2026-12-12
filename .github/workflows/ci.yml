@@ -150,7 +150,8 @@ jobs:
           bash .github/scripts/lock-settings.sh lock /etc/claude-config/claude
           bash .github/scripts/lock-settings.sh verify /etc/claude-config/claude
 
-  # Which kinds of files the change touches. On a PR: the PR against its base. On a push to main:
+  # Which kinds of files the change touches. On a PR: the merge commit against its first parent
+  # (main as of the last sync), so main's own changes aren't blamed on the PR. On a push to main:
   # the push against the commit before it; with none usable (a first or forced push), everything
   # counts as changed.
   changes:
@@ -168,8 +169,10 @@ jobs:
       - id: diff
         name: Compare with the base
         env:
-          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
+          if [ "$EVENT" = pull_request ]; then BEFORE=$(git rev-parse HEAD^1); fi
           # Expo Doctor's files: it calls the Expo API, so it runs only when they change.
           DEPS="package.json yarn.lock app.config.js"
           # What Android E2E runs on, besides the app's native code (the fingerprint job sees that).
@@ -229,7 +232,8 @@ jobs:
     name: Native changes (iOS and Android fingerprints)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Two installs and four fingerprints; past this the job, and Checks, would turn red.
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:
@@ -280,8 +284,9 @@ jobs:
             fi
           done
 
-      # main's script, not the PR's copy: the PR can change its own. The fingerprint files came
-      # from PR code, so the script only reads them as JSON.
+      # main's script, not the PR's copy, so a PR can't simply rewrite what the summary says. Not a
+      # hard boundary: the PR's install already ran in this job and could tamper with git. The
+      # stakes are low, though: a read-only token, no secrets, and only this summary to forge.
       - name: List the native changes in the summary
         if: steps.fingerprint.outcome == 'success'
         continue-on-error: true

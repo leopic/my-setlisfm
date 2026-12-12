@@ -88,10 +88,9 @@ describe('what changed', () => {
   const ci = read('ci.yml') as Workflow & { jobs: Record<string, Job> };
   const step = ci.jobs.changes.steps?.find((s) => s.id === 'diff');
 
-  it('compares a PR with its base and a push with the commit before it', () => {
-    expect(step?.env?.BEFORE).toBe(
-      "${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}",
-    );
+  it('compares a PR with its merge base and a push with the commit before it', () => {
+    expect(step?.env?.EVENT).toBe('${{ github.event_name }}');
+    expect(step?.env?.BEFORE).toBe('${{ github.event.before }}');
     expect(step?.run).toContain('DEPS="package.json yarn.lock app.config.js"');
     expect(step?.run).toContain(
       'E2E_ANDROID=".github/workflows/e2e-android.yml .github/scripts/swap-android-bundle.sh .maestro"',
@@ -107,7 +106,7 @@ describe('what changed', () => {
   };
 
   // Runs the step in a temp repo with two commits; returns what it wrote.
-  function deps(changed: string, before: (first: string) => string) {
+  function deps(changed: string, before: (first: string) => string, event = 'push') {
     const repo = mkdtempSync(join(tmpdir(), 'main-deps-'));
     const git = (...args: string[]) =>
       spawnSync(
@@ -134,6 +133,7 @@ describe('what changed', () => {
       cwd: repo,
       env: {
         ...cleanEnv(),
+        EVENT: event,
         BEFORE: before(first),
         GITHUB_OUTPUT: output,
       },
@@ -147,6 +147,18 @@ describe('what changed', () => {
     expect(deps('package.json', (first) => first)).toEqual(['deps=true', 'e2e-android=false']);
     expect(deps('README.md', (first) => first)).toEqual(['deps=false', 'e2e-android=false']);
     expect(deps('.maestro', (first) => first)).toEqual(['deps=false', 'e2e-android=true']);
+  });
+
+  // A PR's checkout is its merge commit: its first parent is main as of the last sync.
+  it('compares a PR with its merge commit first parent, not the event', () => {
+    expect(deps('package.json', () => 'stale', 'pull_request')).toEqual([
+      'deps=true',
+      'e2e-android=false',
+    ]);
+    expect(deps('README.md', () => 'stale', 'pull_request')).toEqual([
+      'deps=false',
+      'e2e-android=false',
+    ]);
   });
 
   it('says true when there is no usable commit before the push', () => {
