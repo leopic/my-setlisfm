@@ -3,13 +3,15 @@ name: Checks
 # Every check a change needs, on PRs and (through main.yml) on each push to main:
 #
 #   What changed? ─→ Expo Doctor (dependency changes)
-#                └─→ E2E Android (native or E2E changes) ←─┐
-#   Native changes (iOS and Android fingerprints, PRs) ─→ E2E iOS (native changes)
+#                ├─→ Native changes (iOS and Android fingerprints) ─→ E2E iOS (native or E2E changes)
+#                │                                                  └→ E2E Android (native or E2E changes)
+#                └─→ (each E2E also runs when its own setup changed)
 #   Lint, test, typecheck (the required check)
 #   Agent sandbox lock
 #
 # Only "Lint, test, typecheck" is required. The E2E jobs run on PRs only and turn the PR red when
-# they fail, but don't block a merge: read them before merging a native change (CLAUDE.md).
+# they fail, but don't block a merge: read them before merging a native change (CLAUDE.md). On a
+# push, Native changes only tells main.yml whether to warm the iOS cache, and can't fail Checks.
 on:
   pull_request:
     branches: [main]
@@ -272,6 +274,9 @@ jobs:
     runs-on: ubuntu-latest
     # Two installs and four fingerprints; past this the job, and Checks, would turn red.
     timeout-minutes: 25
+    # On a push it only decides the iOS warm-up: a failure there (a flaky setup-node, say) must
+    # not turn Checks red and hold back the release. On a PR it stays a normal job.
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
     permissions:
       contents: read
     outputs:

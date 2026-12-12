@@ -943,6 +943,8 @@ describe('ci.yml native changes and E2E', () => {
     );
     expect(base?.run).toContain('git -C head worktree add --detach ../base "$BEFORE"');
     expect(step(native, 'fingerprint')?.if).toBe("steps.base.outputs.ios == ''");
+    // A failure on a push must not turn Checks red: main.yml's release waits for green Checks.
+    expect(native['continue-on-error']).toBe("${{ github.event_name != 'pull_request' }}");
     expect(native.outputs).toEqual({
       ios: '${{ steps.fingerprint.outputs.ios || steps.base.outputs.ios }}',
       android: '${{ steps.fingerprint.outputs.android || steps.base.outputs.android }}',

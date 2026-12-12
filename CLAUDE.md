@@ -151,7 +151,7 @@ build that won't launch or crashes natively, so **any native change must pass Ma
 locally and on CI before merging**: Expo SDK or `expo-*` bumps, React Native, dependencies
 with native code, `app.config.js` and its plugins, including Dependabot PRs for any of
 these. On such a PR the Checks workflow runs E2E by itself, as the
-`E2E iOS (native changes)` and `E2E Android (native or E2E changes)` checks; the
+`E2E iOS (native or E2E changes)` and `E2E Android (native or E2E changes)` checks; the
 `Native changes` job summary lists what changed. Each E2E also runs when its own setup
 changes: `.maestro/` for both, `e2e.yml` for iOS, `e2e-android.yml` and the bundle swap for
 Android. The E2E checks aren't required: a
