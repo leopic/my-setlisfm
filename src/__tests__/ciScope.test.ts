@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-// .github/scripts/ci-scope.sh decides how much of CI a change needs (#356): "ci" only when every
-// changed file is under .github/ or .eas/, and then the tests that read those folders. Any doubt
-// must give "app", which runs everything.
+// .github/scripts/ci-scope.sh decides how much of CI a change needs (#356): "docs" when every
+// changed file is Markdown, "ci" when every one is under .github/ or .eas/ (or Markdown), and
+// then the tests that read those folders. Any doubt must give "app", which runs everything.
 
 const script = join(__dirname, '../../.github/scripts/ci-scope.sh');
 
@@ -82,9 +82,22 @@ it('runs everything when anything else changed', () => {
   // A test that only reads .github/ is still app code.
   expect(scope({ 'src/__tests__/policy.test.ts': 'x' })).toBe('scope=app');
   expect(scope({ 'package.json': '{}' })).toBe('scope=app');
-  expect(scope({ 'CLAUDE.md': 'x' })).toBe('scope=app');
   // A path that only starts like the CI folders.
   expect(scope({ '.githubx/a': 'x' })).toBe('scope=app');
+});
+
+// No test reads the repo's Markdown, and no code changes with it: only the format check is left.
+it('checks only the Markdown format when only Markdown changed', () => {
+  expect(scope({ 'CLAUDE.md': 'x' })).toBe('scope=docs');
+  expect(scope({ 'README.md': 'x', 'docs/plans/a.md': 'x' })).toBe('scope=docs');
+  expect(scope({ '.github/notes.md': 'x' })).toBe('scope=docs');
+  // With a CI file it's a CI change; with any other file, an app change.
+  expect(scope({ 'CLAUDE.md': 'x', '.github/workflows/ci.yml': 'x' })).toBe(
+    'scope=ci\ntests=src/__tests__/policy.test.ts',
+  );
+  expect(scope({ 'CLAUDE.md': 'x', 'src/app.ts': 'x' })).toBe('scope=app');
+  // A file that only ends like Markdown in its folder name is still app code.
+  expect(scope({ 'src/notes.md/a.ts': 'x' })).toBe('scope=app');
 });
 
 // git diff reports a rename by its new path only, unless told not to.

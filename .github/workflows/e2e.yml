@@ -209,12 +209,17 @@ jobs:
             find ~/Library/Developer/CoreSimulator/Devices/"$UDID" -path '*/SQLite/setlistfm.db' | grep -q . && exit 0
             sleep 2
           done
-          echo "App database never appeared" >&2
+          echo "::error title=App did not start::Its database never appeared; see this step's log."
           exit 1
 
       # The script yarn test:e2e runs, called directly: this job has no node_modules.
       - name: Run the Maestro flows on seeded data
-        run: .maestro/scripts/run-seeded.sh
+        run: |
+          set -o pipefail
+          if ! .maestro/scripts/run-seeded.sh 2>&1 | tee "$RUNNER_TEMP/maestro.txt"; then
+            .maestro/scripts/annotate-failures.sh "$RUNNER_TEMP/maestro.txt" maestro-output
+            exit 1
+          fi
 
       # An app killed by the system (e.g. under memory pressure) leaves no crash
       # report; RunningBoard's log records why the process ended.

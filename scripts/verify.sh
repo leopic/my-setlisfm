@@ -47,6 +47,7 @@ while IFS='=' read -r key value; do
   esac
 done < <(bash .github/scripts/ci-scope.sh)
 [ "$scope" = ci ] && echo "verify: only .github/ or .eas/ changed: the CI tests only, no bundle"
+[ "$scope" = docs ] && echo "verify: only Markdown changed: the Markdown format check only"
 
 bundle_dir=$(mktemp -d)
 report_dir=$(mktemp -d)
@@ -79,17 +80,19 @@ retry_crashed() {
 }
 
 check Install yarn install --immutable
-check Lint yarn lint
 check "Markdown format" npx prettier --check '**/*.md'
-if [ "$scope" = ci ]; then
-  # shellcheck disable=SC2086 # TESTS is a list of test files.
-  check "Test (CI files only)" retry_crashed yarn test $TESTS
-else
-  check Test retry_crashed yarn test
+if [ "$scope" != docs ]; then
+  check Lint yarn lint
+  if [ "$scope" = ci ]; then
+    # shellcheck disable=SC2086 # TESTS is a list of test files.
+    check "Test (CI files only)" retry_crashed yarn test $TESTS
+  else
+    check Test retry_crashed yarn test
+  fi
+  check Typecheck npx tsc --noEmit
+  check "React Doctor" yarn react-doctor --scope changed --base origin/main --blocking warning --no-score --no-supply-chain
 fi
-check Typecheck npx tsc --noEmit
-check "React Doctor" yarn react-doctor --scope changed --base origin/main --blocking warning --no-score --no-supply-chain
-if [ "$scope" != ci ]; then
+if [ "$scope" = app ]; then
   check Bundle npx expo export --platform all --output-dir "$bundle_dir"
 fi
 

@@ -839,16 +839,32 @@ describe('scripts/verify.sh', () => {
       if: "github.event_name == 'pull_request'",
       run: 'bash .github/scripts/ci-scope.sh >> "$GITHUB_OUTPUT"',
     });
-    // Anything but an explicit "ci" runs it all, so a failed scope step can't skip checks.
+    // Anything but an explicit "ci" or "docs" runs it all, so a failed scope step can't skip
+    // checks.
     const byName = (name: string) => steps.find((step) => step.name === name);
-    expect(byName(TESTS)?.if).toBe("${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}");
-    expect(byName(BUNDLE)?.if).toBe("${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}");
+    const app =
+      "${{ !cancelled() && steps.scope.outputs.scope != 'ci' && steps.scope.outputs.scope != 'docs' }}";
+    expect(byName(TESTS)?.if).toBe(app);
+    expect(byName(BUNDLE)?.if).toBe(app);
+    // Markdown only: everything but the Markdown check (and the install it needs) skips.
+    const notDocs = "${{ !cancelled() && steps.scope.outputs.scope != 'docs' }}";
+    for (const name of ['Lint (ESLint)', 'Typecheck (tsc)', 'React Doctor (new issues only)'])
+      expect(byName(name)?.if).toBe(notDocs);
+    expect(byName('Check Markdown format (Prettier)')?.if).toBe('${{ !cancelled() }}');
     expect(byName(CI_TESTS)?.if).toBe("${{ !cancelled() && steps.scope.outputs.scope == 'ci' }}");
     expect(byName(CI_TESTS)?.env).toEqual({
       TESTS: '${{ steps.scope.outputs.tests }}',
     });
-    // Every other step runs in both scopes.
-    const scoped = [SCOPE, TESTS, CI_TESTS, BUNDLE];
+    // Every other step runs in every scope.
+    const scoped = [
+      SCOPE,
+      TESTS,
+      CI_TESTS,
+      BUNDLE,
+      'Lint (ESLint)',
+      'Typecheck (tsc)',
+      'React Doctor (new issues only)',
+    ];
     for (const step of steps)
       if (step.run && !scoped.includes(step.name ?? '') && step.if)
         expect(step.if).toBe('${{ !cancelled() }}');
@@ -856,7 +872,10 @@ describe('scripts/verify.sh', () => {
     expect(verify).toMatch(
       /if \[ "\$scope" = ci \]; then[\s\S]*?check "Test \(CI files only\)" retry_crashed yarn test \$TESTS/,
     );
-    expect(verify).toMatch(/if \[ "\$scope" != ci \]; then\s*check Bundle /);
+    expect(verify).toMatch(
+      /if \[ "\$scope" != docs \]; then\s*check Lint [\s\S]*?check Typecheck [\s\S]*?check "React Doctor"[^\n]*\nfi/,
+    );
+    expect(verify).toMatch(/if \[ "\$scope" = app \]; then\s*check Bundle /);
   });
 
   // A V8 crash in Node 24 kills a Jest worker now and then; only that gets a second run.
@@ -910,8 +929,11 @@ describe('ci.yml native changes and E2E', () => {
     expect(JSON.stringify(ci)).not.toContain('secrets.');
   });
 
-  it('fingerprints both platforms, on PRs only, without git credentials', () => {
-    expect(native.if).toBe("github.event_name == 'pull_request'");
+  it('fingerprints both platforms, on PRs that can change native code, without git credentials', () => {
+    expect(native.needs).toBe('changes');
+    expect(native.if).toBe(
+      "github.event_name == 'pull_request' && needs.changes.outputs.app == 'true'",
+    );
     const checkout = native.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
     expect(checkout?.with?.['persist-credentials']).toBe(false);
     const run = step(native, 'fingerprint')?.run ?? '';
@@ -1034,12 +1056,16 @@ describe('agent-close-issue.yml', () => {
   // Runs the find step with a fake gh that prints the commit's PRs (one list per call, the last
   // one again after that) and a sleep that doesn't wait; returns what it wrote to GITHUB_OUTPUT
   // and how many times it asked.
+  // The job summary of the last findPr run.
+  let lastSummary = '';
   function findPr(...answers: unknown[][]) {
     const dir = mkdtempSync(join(tmpdir(), 'find-pr-'));
     const output = join(dir, 'output');
     const calls = join(dir, 'calls');
+    const summary = join(dir, 'summary');
     writeFileSync(output, '');
     writeFileSync(calls, '');
+    writeFileSync(summary, '');
     answers.forEach((pulls, i) =>
       writeFileSync(join(dir, `pulls-${i}.json`), JSON.stringify(pulls)),
     );
@@ -1063,12 +1089,17 @@ cat "${dir}/pulls-$i.json"
         SHA: 'abc123',
         GITHUB_REPOSITORY: 'leopic/chronicles',
         GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
       },
     });
     const written = readFileSync(output, 'utf8');
     const asked = readFileSync(calls, 'utf8').length;
+    const summarized = readFileSync(summary, 'utf8');
     rmSync(dir, { recursive: true, force: true });
     expect(result.status).toBe(0);
+    // Finding no agent PR is the normal case: a summary line, never an annotation.
+    expect(result.stdout).not.toContain('::');
+    lastSummary = summarized;
     return { written, asked };
   }
 
@@ -1111,6 +1142,7 @@ cat "${dir}/pulls-$i.json"
 
   it('gives up after five tries when no PR shows up', () => {
     expect(findPr([])).toEqual({ written: '', asked: 5 });
+    expect(lastSummary).toBe('abc123 merged no agent PR; no issue to close.\n');
   });
 
   it('checks out nothing and keeps expressions out of the script', () => {
@@ -1126,6 +1158,8 @@ cat "${dir}/pulls-$i.json"
   function runStep(headRef: string, state = 'open') {
     const dir = mkdtempSync(join(tmpdir(), 'close-issue-'));
     const log = join(dir, 'gh.log');
+    const summary = join(dir, 'summary');
+    writeFileSync(summary, '');
     writeFileSync(
       join(dir, 'gh'),
       `#!/usr/bin/env bash\nprintf '%s\\n' "$@" -- >> "${log}"\nif [ "$1" = api ]; then [ "${state}" = fail ] && exit 1; echo "${state}"; fi\nexit 0\n`,
@@ -1139,6 +1173,7 @@ cat "${dir}/pulls-$i.json"
         HEAD_REF: headRef,
         PR: '273',
         GITHUB_REPOSITORY: 'leopic/chronicles',
+        GITHUB_STEP_SUMMARY: summary,
       },
     });
     const calls = existsSync(log)

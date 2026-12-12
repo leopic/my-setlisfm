@@ -78,19 +78,18 @@ jobs:
         run: |
           set -euo pipefail
           if ! [[ "$FINGERPRINT" =~ ^[A-Za-z0-9_-]{8,128}$ ]]; then
-            echo "::error::The fingerprint is not in the expected form."; exit 1
+            echo "::error title=Bad fingerprint::The fingerprint input is not in the expected form."; exit 1
           fi
           eas() { npx -y eas-cli@27.10.0 "$@" --project-id "$PROJECT_ID" --json; }
           eas observe:errors --platform ios --environment preview --days 7 > groups.json
           if ! jq -e '.errors | type == "array"' groups.json > /dev/null; then
-            echo "::error::Observe sent no list of error groups."; exit 1
+            echo "::error title=No error groups from Observe::eas observe:errors sent no list; see this step's log."; exit 1
           fi
           if jq -e .isTruncated groups.json > /dev/null; then
-            echo "::warning::Observe cut the list of error groups."
+            echo "::warning title=Observe cut the list::Only part of the error groups came back; an older group may be missed."
           fi
           if ! jq -e --arg fp "$FINGERPRINT" '[.errors[] | select(.fingerprint == $fp)][0]' \
               groups.json > group.json; then
-            echo "::warning::No iOS preview error group $FINGERPRINT in the last 7 days."
             echo "No issue: Observe has no iOS preview error group $FINGERPRINT in the last 7 days." \
               >> "$GITHUB_STEP_SUMMARY"
             echo '{}' > group.json
@@ -117,7 +116,7 @@ jobs:
           existing=$(jq -r --arg line "**Observe group:** \`$FINGERPRINT\`" \
             '[.[] | select((.body // "") | gsub("\r"; "") | split("\n") | any(. == $line))][0].number // empty' <<<"$open_issues")
           if [ -n "$existing" ]; then
-            echo "::notice::Issue #$existing is already open for this error group."
+            echo "No issue: #$existing is already open for this error group." >> "$GITHUB_STEP_SUMMARY"
             echo "start=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
 

@@ -3,8 +3,10 @@
 # before a push; both act on the same answer. It compares the working tree (untracked files
 # too) with where the branch left origin/main, and prints:
 #
-#   scope=ci     every changed file is under .github/ or .eas/: no app code can change, so CI
-#                runs only the tests that read those folders, and no bundle
+#   scope=docs   every changed file is Markdown (*.md): no code can change and no test reads
+#                them, so CI checks only the Markdown format
+#   scope=ci     every changed file is under .github/ or .eas/, or Markdown: no app code can
+#                change, so CI runs only the tests that read those folders, and no bundle
 #   tests=...    with scope=ci: those test files, space-separated
 #   scope=app    anything else, or nothing to compare: every check
 #
@@ -24,12 +26,19 @@ changed=$({
 } | sort -u) || app
 [ -n "$changed" ] || app
 
+docs_only=true
 while IFS= read -r file; do
   case $file in
-    .github/* | .eas/*) ;;
+    *.md) ;;
+    .github/* | .eas/*) docs_only=false ;;
     *) app ;;
   esac
 done <<< "$changed"
+
+if [ "$docs_only" = true ]; then
+  echo "scope=docs"
+  exit 0
+fi
 
 # The tests that read the CI folders. Their names come from this checkout's src/ and test/,
 # which this change didn't touch.
