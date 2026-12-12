@@ -279,6 +279,19 @@ describe('e2e-android.yml', () => {
     expect(flows?.run).toContain('.maestro/scripts/run-seeded.sh');
   });
 
+  // `adb root` restarts adbd; done during the seed it once left Maestro a "device offline"
+  // device. The start step roots it and waits for a stable device first.
+  it('roots the emulator and waits for it before installing or seeding', () => {
+    const start = steps.find((s) => s.name === 'Start the Android emulator')?.run ?? '';
+    const root = start.indexOf('adb -s emulator-5554 root');
+    expect(root).toBeGreaterThan(start.indexOf('sys.boot_completed'));
+    expect(start.indexOf('shell id -u', root)).toBeGreaterThan(root);
+    expect(start.indexOf('get-state', root)).toBeGreaterThan(root);
+    expect(start).toContain('[ "$stable" -ge 3 ] && break');
+    const flows = steps.findIndex((s) => s.name === 'Run the Maestro flows on seeded data');
+    expect(steps.findIndex((s) => s.name === 'Start the Android emulator')).toBeLessThan(flows);
+  });
+
   // The repo allows only GitHub's own actions (and two named ones): any other fails the run
   // before it starts.
   it('uses only GitHub-owned actions', () => {
