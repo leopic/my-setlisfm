@@ -1,4 +1,4 @@
-name: Release
+name: "Release: GitHub release + OTA"
 
 # A GitHub release for every push to main whose CI passed and that reaches the app (below),
 # versioned by Leo's rules (next-version.mjs):
@@ -28,7 +28,7 @@ permissions: {}
 
 jobs:
   fingerprint:
-    name: Native fingerprint
+    name: Native change since the last release?
     # Only a push to main releases, also if another workflow ever calls this one.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -52,13 +52,13 @@ jobs:
           package-manager-cache: false
 
       # Yarn 4 ships via Corepack, pinned by the packageManager field.
-      - name: Enable Corepack
+      - name: Enable Corepack (pins Yarn 4)
         run: corepack enable
 
       # The fingerprint hashes the native modules autolinking finds in node_modules. Computed
       # like native-fingerprint.yml, once per platform; each is the runtime version that
       # platform's OTA updates match on.
-      - name: Fingerprint
+      - name: Compare the native fingerprint with the last release
         id: fingerprint
         run: |
           yarn install --immutable
@@ -69,7 +69,7 @@ jobs:
           done
 
   release:
-    name: Release
+    name: GitHub release
     needs: fingerprint
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -83,7 +83,7 @@ jobs:
       platform: ${{ steps.create.outputs.platform }}
 
     steps:
-      - name: Encore token
+      - name: Get the Encore app token
         id: encore
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -164,7 +164,7 @@ jobs:
   # main-only `ota` environment. The install and `expo export` run every dependency's code
   # with it present, as on EAS; keeping it out of the install step is all this job can do.
   ota:
-    name: OTA update
+    name: OTA update (preview channel)
     needs: release
     if: needs.release.outputs.version != '' && needs.release.outputs.platform != 'none'
     runs-on: ubuntu-latest
@@ -184,14 +184,14 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      - name: Enable Corepack
+      - name: Enable Corepack (pins Yarn 4)
         run: corepack enable
 
-      - name: Install
+      - name: Install dependencies (from yarn.lock)
         run: yarn install --immutable
 
       # eas-cli is pinned like in ship-main.yml: it runs with EXPO_TOKEN. Bump both together.
-      - name: Publish to preview
+      - name: Publish the OTA update to preview
         shell: bash
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}

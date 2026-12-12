@@ -1,4 +1,4 @@
-name: Agent fix
+name: "Agent: fix a bug issue"
 
 # Adding the label `fixer:gh` to a bug issue Leo opened starts an agent: it reproduces the bug
 # with a failing Jest test and fixes it. Only Leo's own issues, or issues the Observe intake
@@ -42,6 +42,7 @@ jobs:
   # Tells the issue right away that an agent took it, with a link to the run. In its own job
   # (runs no agent code), next to `fix`, so the comment comes before any work.
   pick-up:
+    name: Pick up the issue
     # Only Leo's own issues, or an issue the Observe intake opened from its fixed template: free
     # issue text from anyone else never reaches the agent. The label must come from Leo (so he
     # can start one the intake paused); the intake calls the workflow instead.
@@ -85,6 +86,7 @@ jobs:
           fi
 
   fix:
+    name: Write the fix (Opus)
     # Only Leo's own issues, or an issue the Observe intake opened from its fixed template: free
     # issue text from anyone else never reaches the agent. The label must come from Leo (so he
     # can start one the intake paused); the intake calls the workflow instead.
@@ -144,11 +146,11 @@ jobs:
           package-manager-cache: false
 
       # Yarn 4 ships via Corepack, pinned by the packageManager field.
-      - name: Enable Corepack
+      - name: Enable Corepack (pins Yarn 4)
         run: corepack enable
 
       # No cache: a cache another run saved could carry code into this one. Slower, safer.
-      - name: Install
+      - name: Install dependencies (from yarn.lock)
         run: yarn install --immutable
 
       # Without bubblewrap the scrub only clears environment variables, and the agent's code
@@ -422,6 +424,7 @@ jobs:
   # Checks the agent's patch and publishes it. Runs no agent code: it only reads the patch and
   # the PR text, so the write token here never meets code the agent wrote.
   publish:
+    name: Open the fix PR
     needs: fix
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -574,6 +577,7 @@ jobs:
   # no shell, only file reads and its own review file. Its claude.ai token is its own, in its own
   # main-only environment: a leak there reaches nothing else, and it is revoked on its own.
   review:
+    name: Review the fix (Sonnet)
     needs: publish
     if: needs.publish.outputs.pr != '' && needs.publish.outputs.sha != ''
     runs-on: ubuntu-latest
@@ -681,6 +685,7 @@ jobs:
   # Posts the review on the PR as Soundcheck and labels it. Runs no agent or reviewer code: it
   # reads the review file as text.
   review-report:
+    name: Post the review
     needs: [publish, review]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -749,6 +754,7 @@ jobs:
   # One more round, only after a Must fix in round 1. Its token can start workflows and
   # nothing else; this job holds no other key and runs no code from the PR.
   round-two:
+    name: Start round 2
     needs: review-report
     if: needs.review-report.outputs.retry == 'true'
     runs-on: ubuntu-latest
@@ -764,6 +770,7 @@ jobs:
 
   # A failed, timed-out or cancelled agent run says so on the issue; else it would stay silent.
   report-failure:
+    name: Report a failure on the issue
     needs: [fix, publish, review, review-report, round-two]
     if: failure() || cancelled()
     runs-on: ubuntu-latest

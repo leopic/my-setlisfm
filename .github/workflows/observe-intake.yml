@@ -1,4 +1,4 @@
-name: Observe intake
+name: "Agent: issue from an Observe error"
 
 # A new EAS Observe error group becomes a GitHub issue from a fixed template
 # (.github/scripts/observe-issue.mjs), and the fix agent starts on it (agent-fix.yml, by call:
@@ -23,6 +23,7 @@ permissions: {}
 
 jobs:
   intake:
+    name: Open the issue
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # One intake at a time, so the duplicate check and the daily count can't race. GitHub keeps
@@ -148,6 +149,7 @@ jobs:
           echo "Opened $url (agent: $start)" >> "$GITHUB_STEP_SUMMARY"
 
   fix:
+    name: Start the agent fix
     needs: intake
     if: needs.intake.outputs.start == 'true'
     # The most the agent workflow's jobs need; each of its jobs asks for less. GitHub fails the

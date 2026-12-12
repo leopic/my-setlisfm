@@ -1,4 +1,4 @@
-name: Native fingerprint
+name: Native changes
 
 # CLAUDE.md requires Maestro for native changes. This compares the PR's iOS
 # fingerprint (computed like the E2E workflow's cache key) with its base. When
@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   fingerprint:
-    name: Native fingerprint
+    name: Native changes (iOS fingerprint)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -49,7 +49,7 @@ jobs:
           package-manager-cache: false
 
       # Yarn 4 ships via Corepack, pinned by the packageManager field.
-      - name: Enable Corepack
+      - name: Enable Corepack (pins Yarn 4)
         run: corepack enable
 
       # No cache: a cache another run saved could carry code into this job.
@@ -84,7 +84,7 @@ jobs:
           retention-days: 1
 
   comment:
-    name: Native fingerprint comment
+    name: Native changes comment
     needs: fingerprint
     if: needs.fingerprint.outputs.ok == 'true'
     runs-on: ubuntu-latest
@@ -150,7 +150,7 @@ jobs:
   # it in its checks. Only an E2E failure turns the PR red; the check isn't required, so a flaky
   # run doesn't block a merge. It runs the PR's code with a read-only token and no secrets.
   e2e:
-    name: E2E
+    name: E2E iOS (native changes)
     needs: fingerprint
     if: needs.fingerprint.outputs.changed == 'true'
     permissions:
