@@ -48,6 +48,12 @@ Create a `.env` file at the repo root with your setlist.fm API key (request one 
 SETLISTFM_API_KEY=your_api_key_here
 ```
 
+For the maps on Android, add a Google Maps Android API key too (iOS uses Apple Maps and needs none):
+
+```bash
+GOOGLE_MAPS_ANDROID_API_KEY=your_maps_key_here
+```
+
 `.env` is gitignored, never commit it.
 
 ```bash
@@ -65,7 +71,7 @@ yarn lint       # ESLint, fails on any warning
 yarn test:e2e   # Maestro flows on a booted simulator with the app installed
 ```
 
-CI runs lint, tests and the typecheck on every PR. Maestro runs locally and on demand on CI (`gh workflow run e2e.yml --ref <branch>`), see [CLAUDE.md](CLAUDE.md) for when it's required.
+CI runs lint, tests and the typecheck on every PR. Maestro runs on CI by itself when a PR changes native code or the E2E setup, and by hand on any branch (`gh workflow run e2e.yml --ref <branch>`); see [CLAUDE.md](CLAUDE.md) for when it's required.
 
 ## Tech stack
 

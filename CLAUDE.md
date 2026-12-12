@@ -47,8 +47,9 @@ Three layers, all required — never bypass any:
   only touches `.github/`, `.eas/` or Markdown skips the fingerprints.
 - **Ship main** (`.github/workflows/main.yml`): everything a push to `main` starts, as one run:
   Checks (Expo Doctor included), closing the agent's issue, then the release and its OTA
-  update. The stages are their own workflows, called with `workflow_call`; none
-  starts on a push by itself (`mainPipeline.test.ts`). CodeQL runs apart (GitHub's default setup).
+  update, and the E2E cache warm-ups (below). The stages are their own workflows, called with
+  `workflow_call`; none starts on a push by itself (`mainPipeline.test.ts`). CodeQL runs apart
+  (GitHub's default setup), and `warm-caches.yml` on a schedule.
 
 `prettier/prettier` is an `error` and `yarn lint` runs with `--max-warnings 0`, so a
 warning fails the build. ESLint only sees `.ts`/`.tsx`, so CI checks Markdown with
@@ -101,19 +102,25 @@ Setlist.fm API
     ↓  Screens            (re-query DB on context change; only the dashboard pulls to refresh)
 ```
 
+After a sync, two searches run in the background, each throttled to stay under its service's
+limit: artist photos from Deezer (and a color from each photo), and venue points from Apple Maps.
+
 ### Key Modules
 
-| Path                            | Role                                                                   |
-| ------------------------------- | ---------------------------------------------------------------------- |
-| `src/services/setlistApi.ts`    | API client — rate limiting, pagination, exponential backoff            |
-| `src/services/syncService.ts`   | Orchestrates full sync: fetch pages until caught up, store username    |
-| `src/services/dataProcessor.ts` | Maps API shape → DB rows (idempotent upserts)                          |
-| `src/database/schema.ts`        | SQLite schema: 9 tables + indexes                                      |
-| `src/database/operations.ts`    | All CRUD + complex join queries (stats, rankings, geo queries)         |
-| `src/contexts/SyncContext.tsx`  | Context that propagates sync completion; screens subscribe to re-fetch |
-| `src/i18n/en.ts`                | All UI strings — add keys here for new copy                            |
-| `src/utils/colors.ts`           | `useChronicleColors()` hook — always use this for theme colors         |
-| `src/utils/typography.ts`       | `Type` scale (Space Grotesk) — spread it into text styles              |
+| Path                                 | Role                                                                   |
+| ------------------------------------ | ---------------------------------------------------------------------- |
+| `src/services/setlistApi.ts`         | API client — rate limiting, pagination, exponential backoff            |
+| `src/services/syncService.ts`        | Orchestrates full sync: fetch pages until caught up, store username    |
+| `src/services/dataProcessor.ts`      | Maps API shape → DB rows (idempotent upserts)                          |
+| `src/services/artistImageService.ts` | Artist photos from Deezer, after a sync (throttled)                    |
+| `src/services/venuePointService.ts`  | Venue points from Apple Maps, after a sync (throttled)                 |
+| `src/services/observe.ts`            | EAS Observe: performance metrics and JS errors                         |
+| `src/database/schema.ts`             | SQLite schema: 10 tables + indexes                                     |
+| `src/database/operations.ts`         | All CRUD + complex join queries (stats, rankings, geo queries)         |
+| `src/contexts/SyncContext.tsx`       | Context that propagates sync completion; screens subscribe to re-fetch |
+| `src/i18n/en.ts`                     | All UI strings — add keys here for new copy                            |
+| `src/utils/colors.ts`                | `useChronicleColors()` hook — always use this for theme colors         |
+| `src/utils/typography.ts`            | `Type` scale (Space Grotesk) — spread it into text styles              |
 
 ### Sync Behaviour
 
@@ -145,8 +152,8 @@ Use `useChronicleColors()` for every color value — never hardcode hex. The hoo
 
 ### When to run Maestro
 
-Maestro runs only on PRs that change a native fingerprint (iOS or Android); on the others, the
-headless integration tests cover screens and navigation. What only Maestro catches is a Release
+Maestro runs on CI only on PRs that change a native fingerprint (iOS or Android) or the E2E setup
+(below); on the others, the headless integration tests cover screens and navigation. What only Maestro catches is a Release
 build that won't launch or crashes natively, so **any native change must pass Maestro both
 locally and on CI before merging**: Expo SDK or `expo-*` bumps, React Native, dependencies
 with native code, `app.config.js` and its plugins, including Dependabot PRs for any of
@@ -162,7 +169,7 @@ driver failed far more often on the runner that had just built the app.
   once (it seeds the app's database, so use a dedicated simulator, not one with real data).
   With more than one booted simulator that has the app, the scripts stop and list them; pick
   one with `SIMULATOR_UDID=<udid> yarn test:e2e` (the seed and the flows use the same one).
-- On CI: runs by itself on a PR with a native change; on any other branch,
+- On CI: runs by itself on a PR with a native or E2E-setup change; on any other branch,
   `gh workflow run e2e.yml --ref <branch>` (iOS) or `e2e-android.yml` (Android). A run started
   by hand shows in the Actions tab, not in the PR's checks. The native build is cached by
   fingerprint, and caches from a PR branch aren't shared, so `main` keeps both warm: it checks
@@ -266,7 +273,7 @@ user whose `EXPO_TOKEN` lives in the main-only `ota` environment. The OTA goes o
 platforms whose native fingerprint didn't change (`.github/scripts/ota-platform.sh`): an Android
 native change still ships to iOS, and the other way round. The changed platform needs a new
 build (below), and the release notes say which. Check the job ran after a merge, and its summary.
-If it failed, re-run only the failed jobs of the Main run (a later docs- or CI-only push makes
+If it failed, re-run only the failed jobs of the Ship main run (a later docs- or CI-only push makes
 no release, so it won't ship it either): "Re-run all jobs" finds the release
 already made, so nothing is new and the OTA job is skipped.
 
@@ -340,4 +347,6 @@ Create a `.env` file at the repo root:
 SETLISTFM_API_KEY=your_key_here
 ```
 
-The key is injected at build time via `app.config.js` → `extra.setlistFmApiKey`.
+The key is injected at build time via `app.config.js` → `extra.setlistFmApiKey`. The Android maps
+also need `GOOGLE_MAPS_ANDROID_API_KEY` in `.env` (never print it: `.env` and `expo config`
+output hold it); iOS uses Apple Maps and needs no key.
