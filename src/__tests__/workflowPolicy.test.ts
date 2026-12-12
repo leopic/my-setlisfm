@@ -387,6 +387,38 @@ it('fails the transcript scan when the scanner is missing', () => {
 const workflowsDir = join(__dirname, '../../.github/workflows');
 const workflowFiles = readdirSync(workflowsDir).filter((name) => name.endsWith('.yml'));
 
+// A Yarn cache is ~400 MB, and the repo has 10 GB of cache: saved from every PR, the copies
+// crowded it (5.4 GB of 5.9). PRs only read it; main saves it, once per yarn.lock, after the install.
+it('saves the Yarn cache only on main, and only after the install', () => {
+  let saves = 0;
+  for (const name of workflowFiles) {
+    for (const job of Object.values(read(name).jobs ?? {}) as Job[]) {
+      const steps = job.steps ?? [];
+      const yarn = steps.filter((s) => s.with?.path === '${{ steps.yarn-cache.outputs.dir }}');
+      for (const step of yarn) {
+        // The plain action saves at the end of every run, PRs included.
+        expect(step.uses).not.toMatch(/^actions\/cache@/);
+        if (step.uses?.startsWith('actions/cache/save@')) {
+          saves++;
+          expect(step.if).toBe(
+            "github.ref == 'refs/heads/main' && steps.yarn-restore.outputs.cache-hit != 'true'",
+          );
+          const install = steps.findIndex((s) => s.run === 'yarn install --immutable');
+          expect(install).toBeGreaterThan(-1);
+          expect(steps.indexOf(step)).toBeGreaterThan(install);
+        }
+      }
+      if (yarn.length)
+        expect(yarn.map((s) => s.uses?.split('@')[0])).toEqual([
+          'actions/cache/restore',
+          'actions/cache/save',
+        ]);
+    }
+  }
+  // ci.yml's check and Expo Doctor jobs, e2e.yml, e2e-android.yml.
+  expect(saves).toBe(4);
+});
+
 // A tag can move to other code; a commit can't. Dependabot keeps the pins fresh. A workflow in
 // this repo (`./.github/workflows/…`) runs from the same commit, so it needs no pin.
 it('pins every action to a commit', () => {
