@@ -283,7 +283,7 @@ describe('e2e-android.yml', () => {
   // device. The start step roots it and waits for a stable device first.
   it('roots the emulator and waits for it before installing or seeding', () => {
     const start = steps.find((s) => s.name === 'Start the Android emulator')?.run ?? '';
-    const root = start.indexOf('adb -s emulator-5554 root');
+    const root = start.indexOf('timeout 30 adb -s emulator-5554 root');
     expect(root).toBeGreaterThan(start.indexOf('sys.boot_completed'));
     expect(start.indexOf('shell id -u', root)).toBeGreaterThan(root);
     expect(start.indexOf('get-state', root)).toBeGreaterThan(root);

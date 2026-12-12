@@ -248,7 +248,7 @@ jobs:
           # The seed needs root, and `adb root` restarts adbd. Done in the seed, the restart once
           # left Maestro a "device offline" device. Here it settles before anything else runs; the
           # seed's own `adb root` is then a no-op.
-          adb -s emulator-5554 root > /dev/null
+          timeout 30 adb -s emulator-5554 root > /dev/null || true
           rooted=""
           for _ in $(seq 1 30); do
             if [ "$(timeout 5 adb -s emulator-5554 shell id -u 2>/dev/null | tr -d '\r')" = 0 ]; then
