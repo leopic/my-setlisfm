@@ -1325,7 +1325,25 @@ describe('ci.yml transform caches', () => {
     expect(save.with?.path).toBe(restore.with?.path);
     expect(save.with?.key).toBe(restore.with?.key);
     expect(save.if).toContain("github.event_name != 'pull_request'");
+    expect(save.if).toContain('success()');
+    expect(restore.with?.key).toContain("hashFiles('yarn.lock')");
     expect(steps.indexOf(save)).toBe(steps.length - 1);
+    for (const name of ['Test', 'Test (CI files only)', 'Bundle']) {
+      expect(steps.indexOf(restore)).toBeLessThan(steps.indexOf(byName(name)));
+    }
+  });
+
+  // Metro's cache key doesn't hash inlined EXPO_PUBLIC_* values: a cached transform would keep an
+  // old value.
+  it('sets no EXPO_PUBLIC_ variable in the cached job', () => {
+    const job = read('ci.yml').jobs.check;
+    expect(
+      JSON.stringify([
+        (read('ci.yml') as { env?: unknown }).env ?? {},
+        job.env ?? {},
+        steps.map((s) => s.env ?? {}),
+      ]),
+    ).not.toContain('EXPO_PUBLIC_');
   });
 
   it('points Jest and Metro at the cached folders', () => {

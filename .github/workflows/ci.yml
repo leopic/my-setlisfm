@@ -71,7 +71,8 @@ jobs:
 
       # Jest's and Metro's transform caches, from the last push to main: a PR re-transforms only the
       # files it changed. Only main saves them (below), so PRs can't fill the repo's cache space.
-      # Keyed on the lockfile: a dependency change starts them cold.
+      # Keyed on the lockfile: a dependency change starts them cold. Metro's key leaves out
+      # EXPO_PUBLIC_* values it inlines, so keep those out of this job (a policy test checks).
       - name: Restore Jest and Metro caches
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
