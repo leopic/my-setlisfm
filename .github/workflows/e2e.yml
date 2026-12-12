@@ -60,6 +60,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # PR code runs here; nothing after the checkout needs the token.
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -136,8 +139,10 @@ jobs:
           key: ${{ steps.fingerprint.outputs.key }}
 
       # A Release .app embeds its JS bundle, so a cached build would otherwise
-      # run stale JS. Rebuild only the bundle (as Hermes bytecode, like the
-      # Xcode build phase does) and swap it into the cached app. The app config
+      # run stale JS. Rebuild only the bundle as the Xcode build phase does (not
+      # minified, then Hermes bytecode: react-native-xcode.sh with Hermes on) and
+      # swap it into the cached app. Images stay loose files in the .app: the app
+      # doesn't opt into RCTUseAssetCatalog. The app config
       # expo-constants embeds is rewritten too: its `extra` is not in the
       # fingerprint (fingerprint.config.js).
       - name: Swap this commit's JS into the cached app
@@ -150,6 +155,7 @@ jobs:
             --entry-file "$ENTRY" \
             --bundle-output e2e-build/Chronicles.app/main.jsbundle \
             --assets-dest e2e-build/Chronicles.app \
+            --minify false \
             --bytecode
           node node_modules/expo-constants/scripts/getAppConfig.js "$PWD" \
             e2e-build/Chronicles.app/EXConstants.bundle ios false production

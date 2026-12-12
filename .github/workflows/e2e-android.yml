@@ -245,6 +245,37 @@ jobs:
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb -s emulator-5554 shell settings put global "$scale" 0
           done
+          # The seed needs root, and `adb root` restarts adbd. Done in the seed, the restart once
+          # left Maestro a "device offline" device. Here it settles before anything else runs; the
+          # seed's own `adb root` is then a no-op.
+          timeout 30 adb -s emulator-5554 root > /dev/null || true
+          rooted=""
+          for _ in $(seq 1 30); do
+            if [ "$(timeout 5 adb -s emulator-5554 shell id -u 2>/dev/null | tr -d '\r')" = 0 ]; then
+              rooted=1
+              break
+            fi
+            sleep 1
+          done
+          if [ -z "$rooted" ]; then
+            echo "::error title=Emulator not rooted::adbd never ran as root; the image must be google_apis, not google_apis_playstore."
+            exit 1
+          fi
+          # Three "device" answers in a row: the restarted adbd is up, not between states.
+          stable=0
+          for _ in $(seq 1 30); do
+            if [ "$(timeout 5 adb -s emulator-5554 get-state 2>/dev/null)" = device ]; then
+              stable=$((stable + 1))
+              [ "$stable" -ge 3 ] && break
+            else
+              stable=0
+            fi
+            sleep 1
+          done
+          if [ "$stable" -lt 3 ]; then
+            echo "::error title=Emulator offline::adb didn't see the emulator as a device after adb root."
+            exit 1
+          fi
 
       - name: Run the Maestro flows on seeded data
         env:

@@ -387,6 +387,21 @@ it('fails the transcript scan when the scanner is missing', () => {
 const workflowsDir = join(__dirname, '../../.github/workflows');
 const workflowFiles = readdirSync(workflowsDir).filter((name) => name.endsWith('.yml'));
 
+// A checkout leaves its token in .git/config for every later step, PR code included. Only the job
+// that pushes the agent's fix (with Roadie's token, not GITHUB_TOKEN) keeps it.
+it('keeps no token after a checkout, but where a job pushes', () => {
+  const keeps: string[] = [];
+  for (const name of workflowFiles)
+    for (const [id, job] of Object.entries(read(name).jobs ?? {}) as [string, Job][])
+      for (const step of job.steps ?? [])
+        if (
+          step.uses?.startsWith('actions/checkout@') &&
+          step.with?.['persist-credentials'] !== false
+        )
+          keeps.push(`${name} ${id}`);
+  expect(keeps).toEqual(['agent-fix.yml publish']);
+});
+
 // A tag can move to other code; a commit can't. Dependabot keeps the pins fresh. A workflow in
 // this repo (`./.github/workflows/…`) runs from the same commit, so it needs no pin.
 it('pins every action to a commit', () => {
@@ -1041,6 +1056,17 @@ describe('e2e.yml', () => {
     const download = maestro.steps.find((s) => s.uses?.startsWith('actions/download-artifact@'));
     expect(upload?.with?.name).toBe('chronicles-app');
     expect(download?.with?.name).toBe('chronicles-app');
+  });
+
+  // A hit must run the same JS a miss would: Xcode bundles unminified with Hermes on, then
+  // compiles to bytecode (react-native-xcode.sh).
+  it('swaps in JS bundled as the Xcode build phase does', () => {
+    const swap = e2e.jobs.build.steps.find(
+      (s) => s.name === "Swap this commit's JS into the cached app",
+    );
+    expect(swap?.run).toContain('--minify false');
+    expect(swap?.run).toContain('--bytecode');
+    expect(swap?.run).toContain('--dev false');
   });
 
   it('installs nothing from the project in the test job', () => {
