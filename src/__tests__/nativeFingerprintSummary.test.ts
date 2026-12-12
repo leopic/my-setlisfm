@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// The Maestro reminder on PRs that change the native fingerprint (native-fingerprint.yml).
-const SCRIPT = join(__dirname, '../../.github/scripts/native-fingerprint-comment.mjs');
+// The "Native changes" job summary on PRs that change a native fingerprint (ci.yml).
+const SCRIPT = join(__dirname, '../../.github/scripts/native-fingerprint-summary.mjs');
 
 let dir: string;
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'fingerprint-'))));
@@ -12,7 +12,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 type Files = { base?: unknown; head?: unknown; diff?: unknown };
 
-function run(files: Files) {
+function run(files: Files, platform = 'ios') {
   const file = (name: string, value: unknown) => {
     writeFileSync(join(dir, name), JSON.stringify(value));
     return join(dir, name);
@@ -21,6 +21,7 @@ function run(files: Files) {
     'node',
     [
       SCRIPT,
+      platform,
       file('base.json', files.base),
       file('head.json', files.head),
       file('diff.json', files.diff),
@@ -31,19 +32,20 @@ function run(files: Files) {
 
 const diff = [{ op: 'changed', afterSource: { filePath: 'app.config.js' } }];
 
-function comment(baseHash: string, headHash: string) {
-  const result = run({ base: { hash: baseHash }, head: { hash: headHash }, diff });
+function summary(baseHash: string, headHash: string, platform = 'ios') {
+  const result = run({ base: { hash: baseHash }, head: { hash: headHash }, diff }, platform);
   expect(result.status).toBe(0);
   return result.stdout;
 }
 
 it('says nothing when the fingerprint is unchanged', () => {
-  expect(comment('abc1234', 'abc1234')).toBe('');
+  expect(summary('abc1234', 'abc1234')).toBe('');
 });
 
-it('says the E2E check runs on the PR and lists the changed sources', () => {
-  const body = comment('abc1234', 'def5678');
-  expect(body).toContain('**E2E iOS (native changes) / Run Maestro flows (iOS)** check');
+it('says which E2E check runs on the PR and lists the changed sources', () => {
+  const body = summary('abc1234', 'def5678');
+  expect(body).toContain('### iOS native fingerprint changed');
+  expect(body).toContain('the **E2E iOS** check');
   expect(body).toContain('`abc1234` → `def5678`');
   expect(body).toContain('`app.config.js`');
   expect(body).not.toContain('gh workflow run');
@@ -68,6 +70,13 @@ it.each([
   ['a diff that is not a list', { base: { hash: 'abc1234' }, head: { hash: 'def5678' }, diff: {} }],
 ])('refuses %s', (_name, files) => {
   const result = run(files);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe('');
+});
+
+it('names the Android check for the Android fingerprint, and refuses another platform', () => {
+  expect(summary('abc1234', 'def5678', 'android')).toContain('the **E2E Android** check');
+  const result = run({ base: { hash: 'abc1234' }, head: { hash: 'def5678' }, diff }, 'web');
   expect(result.status).toBe(1);
   expect(result.stdout).toBe('');
 });

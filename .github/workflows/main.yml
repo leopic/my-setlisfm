@@ -2,13 +2,13 @@ name: Ship main
 
 # Everything a push to main starts, in one run and one graph:
 #
-#   Checks ────────────────────────────────────────┐
-#   Did the dependencies change? → Expo Doctor ────┴→ Release (fingerprint → GitHub release → OTA)
+#   Checks (lint, tests, bundle, Expo Doctor on dependency changes) ─→ Release (fingerprint →
+#                                                                        GitHub release → OTA)
 #   Close the agent's issue
 #
-# The stages are their own workflows, called here (`workflow_call`); Checks and Expo Doctor also run
-# on PRs by themselves. CodeQL is not here: GitHub's default setup runs it, outside any workflow
-# file, and it doesn't gate a release.
+# The stages are their own workflows, called here (`workflow_call`); Checks also runs on PRs by
+# itself. CodeQL is not here: GitHub's default setup runs it, outside any workflow file, and it
+# doesn't gate a release.
 on:
   push:
     branches: [main]
@@ -31,41 +31,6 @@ jobs:
     permissions:
       contents: read
 
-  # expo-doctor calls the Expo API, so it runs only when the push changed the dependencies,
-  # the same files expo-doctor.yml watches on PRs.
-  changes:
-    name: Did the dependencies change?
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      deps: ${{ steps.diff.outputs.deps }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: diff
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # With no usable "before" (a first push, a force push), check the dependencies anyway.
-          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
-            && git diff --quiet "$BEFORE" HEAD -- package.json yarn.lock app.config.js; then
-            echo "deps=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "deps=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  expo-doctor:
-    name: Expo Doctor (dependency changes)
-    needs: changes
-    if: needs.changes.outputs.deps == 'true'
-    uses: ./.github/workflows/expo-doctor.yml
-    permissions:
-      contents: read
-
   close-agent-issue:
     name: Close the agent's issue
     uses: ./.github/workflows/agent-close-issue.yml
@@ -74,17 +39,13 @@ jobs:
       contents: read
       pull-requests: read
 
-  # After green checks only. Expo Doctor may be skipped (no dependency change), but not failed,
-  # and its skip must come from a working `changes` job. !cancelled(), not always(): a
-  # cancelled run must not release.
+  # After green checks only: Checks succeeds only when each of its jobs passed or was skipped on
+  # purpose (Expo Doctor with no dependency change). !cancelled(), not always(): a cancelled run
+  # must not release.
   release:
     name: "Release: GitHub release + OTA"
-    needs: [ci, changes, expo-doctor]
-    if: >-
-      !cancelled() &&
-      needs.ci.result == 'success' &&
-      needs.changes.result == 'success' &&
-      (needs.expo-doctor.result == 'success' || needs.expo-doctor.result == 'skipped')
+    needs: ci
+    if: "!cancelled() && needs.ci.result == 'success'"
     uses: ./.github/workflows/release.yml
     secrets: inherit
     permissions:

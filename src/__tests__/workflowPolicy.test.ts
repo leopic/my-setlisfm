@@ -873,11 +873,13 @@ describe('scripts/verify.sh', () => {
     expect(checked).toContain('npx expo export --platform all --output-dir "$bundle_dir"');
   });
 
-  it('runs Expo Doctor for the same files as its workflow', () => {
-    const doctor = read('expo-doctor.yml');
-    for (const command of commands(doctor.jobs.doctor)) expect(checked).toContain(command);
-    const { paths } = doctor.on.pull_request as { paths: string[] };
-    expect(verify).toContain(`git diff --quiet origin/main... -- ${paths.join(' ')}`);
+  it('runs Expo Doctor for the same files as its job', () => {
+    const ci = read('ci.yml');
+    for (const command of commands(ci.jobs['expo-doctor'])) expect(checked).toContain(command);
+    const diff = ci.jobs.changes.steps.find((step) => step.id === 'diff');
+    const paths = diff?.run?.match(/^\s*DEPS="([^"]+)"$/m)?.[1];
+    expect(paths).toBeTruthy();
+    expect(verify).toContain(`git diff --quiet origin/main... -- ${paths}`);
   });
 
   // Inside a hook GIT_DIR points at this repo; a test's temp repo would write to it.
@@ -892,57 +894,62 @@ describe('scripts/verify.sh', () => {
   });
 });
 
-// PR code (installs, fingerprint) runs in a read-only job; the job that comments runs main's
-// script only.
-describe('native-fingerprint.yml', () => {
-  const fingerprint = read('native-fingerprint.yml');
-  const runs = (job: Job) => job.steps.map((step) => step.run ?? '').join('\n');
+// ci.yml compares a PR's native fingerprints with its base and runs E2E for a native change. The
+// whole workflow runs the PR's code with a read-only token: no job writes, none gets a secret.
+describe('ci.yml native changes and E2E', () => {
+  const ci = read('ci.yml');
+  const { native } = ci.jobs;
+  const step = (job: Job, id: string) => job.steps.find((s) => s.id === id || s.name === id);
 
-  it('gives write access only to the comment job', () => {
-    expect(fingerprint.permissions).toEqual({});
-    expect(fingerprint.jobs.fingerprint.permissions).toEqual({ contents: 'read' });
-    expect(fingerprint.jobs.comment.permissions).toEqual({
-      contents: 'read',
-      'pull-requests': 'write',
-    });
+  it('gives no job more than read access, and no job a secret', () => {
+    expect(ci.permissions).toEqual({ contents: 'read' });
+    for (const job of Object.values(ci.jobs)) {
+      expect(job.permissions ?? { contents: 'read' }).toEqual({ contents: 'read' });
+      expect(job.secrets).toBeUndefined();
+    }
+    expect(JSON.stringify(ci)).not.toContain('secrets.');
   });
 
-  it('runs no PR code in the comment job', () => {
-    const { steps } = fingerprint.jobs.comment;
-    const checkouts = steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
-    expect(checkouts.length).toBeGreaterThan(0);
-    for (const checkout of checkouts) expect(checkout.with?.ref).toBe('${{ github.base_ref }}');
-    const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
-    expect(String(download?.with?.path)).toMatch(/^\$\{\{ runner\.temp \}\}/);
-    const run = runs(fingerprint.jobs.comment);
-    expect(run).toContain('node .github/scripts/native-fingerprint-comment.mjs');
-    expect(run).not.toMatch(/\b(yarn|npx|npm)\b/);
-  });
-
-  it('keeps git credentials out of the job that runs PR code', () => {
-    const checkout = fingerprint.jobs.fingerprint.steps.find((step) =>
-      step.uses?.startsWith('actions/checkout@'),
-    );
+  it('fingerprints both platforms, on PRs only, without git credentials', () => {
+    expect(native.if).toBe("github.event_name == 'pull_request'");
+    const checkout = native.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
     expect(checkout?.with?.['persist-credentials']).toBe(false);
+    const run = step(native, 'fingerprint')?.run ?? '';
+    expect(run).toContain('for platform in ios android');
+    expect(run).toContain('echo "$platform=true" >> "$GITHUB_OUTPUT"');
   });
 
-  // A native change runs Maestro on the PR itself, as a check, with no secrets and no write.
-  it('runs E2E on the PR only when the fingerprint changed, read-only', () => {
-    const e2e = fingerprint.jobs.e2e;
-    expect(e2e.uses).toBe('./.github/workflows/e2e.yml');
-    expect(e2e.needs).toBe('fingerprint');
-    expect(e2e.if).toBe("needs.fingerprint.outputs.changed == 'true'");
-    expect(e2e.permissions).toEqual({ contents: 'read' });
-    expect(e2e.secrets).toBeUndefined();
-    const step = fingerprint.jobs.fingerprint.steps.find((s) => s.id === 'fingerprint');
-    expect(step?.run).toContain('echo "changed=true" >> "$GITHUB_OUTPUT"');
-  });
-
-  it('never turns the PR red from the comment job', () => {
-    const build = fingerprint.jobs.comment.steps.find((step) =>
-      step.run?.includes('native-fingerprint-comment.mjs'),
+  // The PR can change its own copy of the script; the summary runs main's.
+  it("lists the changes with main's script, never turning the PR red", () => {
+    const summary = step(native, 'List the native changes in the summary');
+    expect(summary?.run).toContain(
+      'git -C head show FETCH_HEAD:.github/scripts/native-fingerprint-summary.mjs > summary.mjs',
     );
-    expect(build?.['continue-on-error']).toBe(true);
+    expect(summary?.run).toContain('node summary.mjs "$platform"');
+    expect(summary?.env?.BASE_REF).toBe('${{ github.base_ref }}');
+    expect(summary?.['continue-on-error']).toBe(true);
+    expect(step(native, 'fingerprint')?.['continue-on-error']).toBe(true);
+  });
+
+  it('runs iOS E2E when the iOS fingerprint changed', () => {
+    const e2e = ci.jobs['e2e-ios'];
+    expect(e2e.uses).toBe('./.github/workflows/e2e.yml');
+    expect(e2e.needs).toBe('native');
+    expect(e2e.if).toBe("needs.native.outputs.ios == 'true'");
+  });
+
+  it('runs Android E2E on PRs when the Android fingerprint or its own setup changed', () => {
+    const e2e = ci.jobs['e2e-android'];
+    expect(e2e.uses).toBe('./.github/workflows/e2e-android.yml');
+    expect(e2e.needs).toEqual(['changes', 'native']);
+    expect(e2e.if).toContain("github.event_name == 'pull_request'");
+    expect(e2e.if).toContain("needs.native.outputs.android == 'true'");
+    expect(e2e.if).toContain("needs.changes.outputs.e2e-android == 'true'");
+  });
+
+  it('runs Expo Doctor only when a dependency file changed', () => {
+    expect(ci.jobs['expo-doctor'].needs).toBe('changes');
+    expect(ci.jobs['expo-doctor'].if).toBe("needs.changes.outputs.deps == 'true'");
   });
 });
 
@@ -950,7 +957,7 @@ describe('native-fingerprint.yml', () => {
 // have saved code into it.
 it.each([
   ['agent-fix.yml', 'fix'],
-  ['native-fingerprint.yml', 'fingerprint'],
+  ['ci.yml', 'native'],
 ])('%s %s restores no cache', (file, job) => {
   const { steps } = read(file).jobs[job];
   expect(steps.filter((step) => step.uses?.startsWith('actions/cache'))).toEqual([]);

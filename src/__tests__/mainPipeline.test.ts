@@ -4,8 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { parse } from 'yaml';
 
-// main.yml is everything a push to main starts, as one run: CI, Expo Doctor, closing the agent's
-// issue, then the release and its OTA update. The release must wait for green checks.
+// main.yml is everything a push to main starts, as one run: Checks (Expo Doctor included),
+// closing the agent's issue, then the release and its OTA update. The release must wait for green
+// checks.
 
 type Job = {
   uses?: string;
@@ -32,22 +33,17 @@ it('runs every push in full, and only one release at a time, never cancelled', (
   expect(main.concurrency).toBeUndefined();
   for (const [id, job] of Object.entries(main.jobs))
     if (id !== 'release') expect(job.concurrency).toBeUndefined();
-  // The called stages cancel older runs on PRs only.
-  for (const [file, name] of [
-    ['ci.yml', 'ci'],
-    ['expo-doctor.yml', 'expo-doctor'],
-  ])
-    expect(read(file).concurrency).toEqual({
-      group: `${name}-\${{ github.event_name == 'pull_request' && github.ref || github.run_id }}`,
-      'cancel-in-progress': true,
-    });
+  // The called Checks stage cancels older runs on PRs only.
+  expect(read('ci.yml').concurrency).toEqual({
+    group: "ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+    'cancel-in-progress': true,
+  });
   // A cancelled release could stop an OTA in the middle.
   expect(main.jobs.release.concurrency).toEqual({ group: 'release', 'cancel-in-progress': false });
 });
 
 it('calls every stage that used to start on its own push', () => {
   expect(main.jobs.ci.uses).toBe('./.github/workflows/ci.yml');
-  expect(main.jobs['expo-doctor'].uses).toBe('./.github/workflows/expo-doctor.yml');
   expect(main.jobs['close-agent-issue'].uses).toBe('./.github/workflows/agent-close-issue.yml');
   expect(main.jobs.release.uses).toBe('./.github/workflows/release.yml');
   // No other workflow starts on a push, so nothing runs outside this graph.
@@ -58,23 +54,19 @@ it('calls every stage that used to start on its own push', () => {
 
 it('releases only after green checks, and never from a cancelled run', () => {
   const release = main.jobs.release;
-  expect(release.needs).toEqual(['ci', 'changes', 'expo-doctor']);
-  expect(release.if).toBe(
-    "!cancelled() && needs.ci.result == 'success' && needs.changes.result == 'success' && " +
-      "(needs.expo-doctor.result == 'success' || needs.expo-doctor.result == 'skipped')",
-  );
-  expect(main.jobs['expo-doctor'].needs).toBe('changes');
-  expect(main.jobs['expo-doctor'].if).toBe("needs.changes.outputs.deps == 'true'");
+  // Checks succeeds only when each of its jobs, Expo Doctor included, passed or was skipped.
+  expect(release.needs).toBe('ci');
+  expect(release.if).toBe("!cancelled() && needs.ci.result == 'success'");
+  expect(Object.keys(main.jobs).sort()).toEqual(['ci', 'close-agent-issue', 'release']);
 });
 
 // Without `inherit` a called job sees none of its environment's secrets (#268). Only the stages
-// that use one get them; CI and Expo Doctor run the PR's code and must get none.
+// that use one get them; Checks runs the PR's code and must get none.
 it('grants each stage only what it had, and secrets only where an environment needs them', () => {
   expect(main.jobs.release.secrets).toBe('inherit');
   expect(main.jobs['close-agent-issue'].secrets).toBe('inherit');
-  for (const id of ['ci', 'changes', 'expo-doctor']) expect(main.jobs[id].secrets).toBeUndefined();
+  expect(main.jobs.ci.secrets).toBeUndefined();
   expect(main.jobs.ci.permissions).toEqual({ contents: 'read' });
-  expect(main.jobs['expo-doctor'].permissions).toEqual({ contents: 'read' });
   expect(main.jobs.release.permissions).toEqual({ contents: 'read' });
   expect(main.jobs['close-agent-issue'].permissions).toEqual({
     contents: 'read',
@@ -91,12 +83,19 @@ it('only main.yml calls the release and the close-issue workflow', () => {
   expect(callers('agent-close-issue.yml')).toEqual(['main.yml']);
 });
 
-describe('dependency changes', () => {
-  const step = main.jobs.changes.steps?.find((s) => s.id === 'diff');
-  const doctorPaths = (read('expo-doctor.yml').on.pull_request as { paths: string[] }).paths;
+// ci.yml's "What changed?" job: Expo Doctor's files, and Android E2E's own setup.
+describe('what changed', () => {
+  const ci = read('ci.yml') as Workflow & { jobs: Record<string, Job> };
+  const step = ci.jobs.changes.steps?.find((s) => s.id === 'diff');
 
-  it('watches the same files as expo-doctor.yml on PRs', () => {
-    expect(step?.run).toContain(`-- ${doctorPaths.join(' ')};`);
+  it('compares a PR with its base and a push with the commit before it', () => {
+    expect(step?.env?.BEFORE).toBe(
+      "${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}",
+    );
+    expect(step?.run).toContain('DEPS="package.json yarn.lock app.config.js"');
+    expect(step?.run).toContain(
+      'E2E_ANDROID=".github/workflows/e2e-android.yml .github/scripts/swap-android-bundle.sh .maestro"',
+    );
   });
 
   // Inside a hook GIT_DIR points at this repo; spawnSync would pass `undefined` as text.
@@ -139,18 +138,20 @@ describe('dependency changes', () => {
         GITHUB_OUTPUT: output,
       },
     });
-    const written = readFileSync(output, 'utf8').trim();
+    const written = readFileSync(output, 'utf8').trim().split('\n');
     rmSync(repo, { recursive: true, force: true });
     return written;
   }
 
-  it('says true only when a dependency file changed', () => {
-    expect(deps('package.json', (first) => first)).toBe('deps=true');
-    expect(deps('README.md', (first) => first)).toBe('deps=false');
+  it('says true only for the kind of file that changed', () => {
+    expect(deps('package.json', (first) => first)).toEqual(['deps=true', 'e2e-android=false']);
+    expect(deps('README.md', (first) => first)).toEqual(['deps=false', 'e2e-android=false']);
+    expect(deps('.maestro', (first) => first)).toEqual(['deps=false', 'e2e-android=true']);
   });
 
   it('says true when there is no usable commit before the push', () => {
-    expect(deps('README.md', () => '0000000000000000000000000000000000000000')).toBe('deps=true');
-    expect(deps('README.md', () => '')).toBe('deps=true');
+    const all = ['deps=true', 'e2e-android=true'];
+    expect(deps('README.md', () => '0000000000000000000000000000000000000000')).toEqual(all);
+    expect(deps('README.md', () => '')).toEqual(all);
   });
 });

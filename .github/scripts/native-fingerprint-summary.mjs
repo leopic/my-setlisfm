@@ -1,21 +1,22 @@
-// Turns two @expo/fingerprint results (PR base and head) into the body of the
-// PR comment that says Maestro runs on the PR. Prints nothing when the native
-// fingerprint is unchanged.
+// Turns two @expo/fingerprint results (PR base and head) for one platform into the part of the
+// "Native changes" job summary that says E2E runs on the PR and why. Prints nothing when that
+// platform's native fingerprint is unchanged.
 //
 // The files come from a job that ran the PR's code, so they are untrusted: only a hex hash,
-// a known op and a name with no backtick or line break get into the comment.
+// a known op and a name with no backtick or line break get into the summary.
 //
-// Usage: node native-fingerprint-comment.mjs <base.json> <head.json> <diff.json>
+// Usage: node native-fingerprint-summary.mjs <ios|android> <base.json> <head.json> <diff.json>
 import { readFileSync } from 'node:fs';
 import process from 'node:process';
 
-const [baseFile, headFile, diffFile] = process.argv.slice(2);
+const [platform, baseFile, headFile, diffFile] = process.argv.slice(2);
+const PLATFORMS = { ios: 'iOS', android: 'Android' };
 const base = JSON.parse(readFileSync(baseFile, 'utf8'));
 const head = JSON.parse(readFileSync(headFile, 'utf8'));
 const diff = JSON.parse(readFileSync(diffFile, 'utf8'));
 
 const isHash = (value) => typeof value === 'string' && /^[0-9a-f]{7,64}$/.test(value);
-if (!isHash(base.hash) || !isHash(head.hash) || !Array.isArray(diff)) {
+if (!(platform in PLATFORMS) || !isHash(base.hash) || !isHash(head.hash) || !Array.isArray(diff)) {
   process.stderr.write('The fingerprint files are not in the expected shape.\n');
   process.exit(1);
 }
@@ -25,7 +26,7 @@ const safeName = (value) =>
 
 if (base.hash === head.hash) process.exit(0);
 
-// An SDK bump can touch hundreds of sources; keep the comment readable and
+// An SDK bump can touch hundreds of sources; keep the summary readable and
 // well under GitHub's size limit.
 const MAX_LISTED = 50;
 
@@ -41,16 +42,15 @@ const listed = changes.slice(0, MAX_LISTED);
 
 if (changes.length > MAX_LISTED) listed.push(`- …and ${changes.length - MAX_LISTED} more`);
 
-process.stdout.write(`### Native fingerprint changed
+const name = PLATFORMS[platform];
+process.stdout.write(`### ${name} native fingerprint changed
 
-This PR changes the iOS native fingerprint (\`${base.hash.slice(0, 7)}\` → \`${head.hash.slice(0, 7)}\`), which the headless tests can't see. Per CLAUDE.md, Maestro must pass before merging:
-
-- On CI: it runs on this PR by itself, as the **E2E iOS (native changes) / Run Maestro flows (iOS)** check
-- Locally: \`yarn test:e2e\`
+This PR changes the ${name} native fingerprint (\`${base.hash.slice(0, 7)}\` → \`${head.hash.slice(0, 7)}\`), which the headless tests can't see. Per CLAUDE.md, Maestro must pass before merging: the **E2E ${name}** check runs it on this PR. Locally: \`yarn test:e2e\`.
 
 <details><summary>Changed native sources (${changes.length})</summary>
 
 ${listed.join('\n')}
 
 </details>
+
 `);

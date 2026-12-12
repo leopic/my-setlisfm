@@ -1,7 +1,7 @@
 name: E2E (iOS)
 
 # Runs the seeded Maestro flows against a Release simulator build. It runs by
-# itself on PRs that change the iOS native fingerprint (native-fingerprint.yml
+# itself on PRs that change the iOS native fingerprint (ci.yml's e2e-ios job
 # calls it), and by hand on any branch:
 #   gh workflow run e2e.yml --ref <branch>
 # Other PRs skip it: the headless integration tests (src/__tests__/integration/)
@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 # A run started by hand is never cancelled in flight. On a PR, a newer push cancels the run
-# for the old commit (native-fingerprint.yml's own concurrency group).
+# for the old commit (ci.yml's own concurrency group).
 concurrency:
   group: e2e-${{ github.ref }}
   cancel-in-progress: false
