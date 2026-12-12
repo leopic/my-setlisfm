@@ -41,7 +41,8 @@ Three layers, all required — never bypass any:
   only touches Markdown runs only the Markdown check
   (`.github/scripts/ci-scope.sh`; `verify.sh` asks the same script). The job still runs and
   ends green: it is a required check. Jest and Metro reuse the transform cache the last push to
-  `main` saved (keyed on `yarn.lock`; PRs never save it). The same workflow ("Checks") also runs
+  `main` saved (keyed on `yarn.lock`; PRs never save it), and so does every Yarn install:
+  a Yarn cache is ~400 MB, against the repo's 10 GB. The same workflow ("Checks") also runs
   Expo Doctor when `package.json`, `yarn.lock` or `app.config.js` changed, and on PRs compares
   the iOS and Android native fingerprints and runs E2E for a native change (below); a PR that
   only touches `.github/`, `.eas/` or Markdown skips the fingerprints.

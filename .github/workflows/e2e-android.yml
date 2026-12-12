@@ -58,7 +58,11 @@ jobs:
         id: yarn-cache
         run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Read everywhere, saved only on main (below): one copy per yarn.lock, not one per PR
+      # (~400 MB each, against the repo's 10 GB of cache).
+      - name: Restore the Yarn cache
+        id: yarn-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.yarn-cache.outputs.dir }}
           key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
@@ -66,6 +70,13 @@ jobs:
 
       - name: Install dependencies (from yarn.lock)
         run: yarn install --immutable
+
+      - name: Save the Yarn cache (main only)
+        if: github.ref == 'refs/heads/main' && steps.yarn-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.yarn-cache.outputs.dir }}
+          key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
 
       # Java for Gradle on a full build, and for keytool and apksigner on a swap.
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
