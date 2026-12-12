@@ -926,6 +926,8 @@ describe('ci.yml native changes and E2E', () => {
     expect(summary?.run).toContain(
       'git -C head show FETCH_HEAD:.github/scripts/native-fingerprint-summary.mjs > summary.mjs',
     );
+    // No script on main yet is a normal case, not a failure annotation.
+    expect(summary?.run).toMatch(/isn't on \$BASE_REF yet[^\n]*\n\s*exit 0/);
     expect(summary?.run).toContain('node summary.mjs "$platform"');
     expect(summary?.env?.BASE_REF).toBe('${{ github.base_ref }}');
     expect(summary?.['continue-on-error']).toBe(true);

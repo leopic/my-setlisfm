@@ -294,7 +294,11 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           git -C head fetch --depth=1 origin "$BASE_REF"
-          git -C head show FETCH_HEAD:.github/scripts/native-fingerprint-summary.mjs > summary.mjs
+          # Before the script reached main, there's nothing to run: say so, not a failure.
+          if ! git -C head show FETCH_HEAD:.github/scripts/native-fingerprint-summary.mjs > summary.mjs 2>/dev/null; then
+            echo "The summary script isn't on $BASE_REF yet; no list of native changes." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           for platform in ios android; do
             node summary.mjs "$platform" "out/base-$platform.json" "out/head-$platform.json" "out/diff-$platform.json"
           done >> "$GITHUB_STEP_SUMMARY"
