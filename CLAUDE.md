@@ -39,7 +39,8 @@ Three layers, all required — never bypass any:
   Android bundle export (`expo export`) on every PR and push to `main`. A PR that only touches
   `.github/` or `.eas/` runs only the tests that read those folders and no bundle
   (`.github/scripts/ci-scope.sh`; `verify.sh` asks the same script). The job still runs and
-  ends green: it is a required check.
+  ends green: it is a required check. Jest and Metro reuse the transform cache the last push to
+  `main` saved (keyed on `yarn.lock`; PRs never save it).
 - **Main** (`.github/workflows/main.yml`): everything a push to `main` starts, as one run:
   CI, Expo Doctor (when dependencies changed), closing the agent's issue, then the release
   and its OTA update. The stages are their own workflows, called with `workflow_call`; none

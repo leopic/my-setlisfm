@@ -69,9 +69,22 @@ jobs:
         if: ${{ !cancelled() }}
         run: npx prettier --check '**/*.md'
 
+      # Jest's and Metro's transform caches, from the last push to main: a PR re-transforms only the
+      # files it changed. Only main saves them (below), so PRs can't fill the repo's cache space.
+      # Keyed on the lockfile: a dependency change starts them cold. Metro's key leaves out
+      # EXPO_PUBLIC_* values it inlines, so keep those out of this job (a policy test checks).
+      - name: Restore Jest and Metro caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/jest-cache
+            ${{ runner.temp }}/metro-cache
+          key: ${{ runner.os }}-transforms-${{ hashFiles('yarn.lock') }}-${{ github.run_id }}
+          restore-keys: ${{ runner.os }}-transforms-${{ hashFiles('yarn.lock') }}-
+
       - name: Test
         if: ${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}
-        run: yarn test
+        run: yarn test --cacheDirectory "$RUNNER_TEMP/jest-cache"
 
       - name: Test (CI files only)
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'ci' }}
@@ -79,7 +92,7 @@ jobs:
           TESTS: ${{ steps.scope.outputs.tests }}
         run: |
           # shellcheck disable=SC2086 # TESTS is a list of test files.
-          yarn test $TESTS
+          yarn test --cacheDirectory "$RUNNER_TEMP/jest-cache" $TESTS
 
       - name: Typecheck
         if: ${{ !cancelled() }}
@@ -97,7 +110,20 @@ jobs:
       # a missing asset fails here; tsc and Jest can both miss them.
       - name: Bundle
         if: ${{ !cancelled() && steps.scope.outputs.scope != 'ci' }}
+        # Metro keeps its cache in the system temp folder: point it at the cached one.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: npx expo export --platform all --output-dir "$RUNNER_TEMP/export"
+
+      # A push to main (through main.yml) saves the caches for the PRs after it.
+      - name: Save Jest and Metro caches
+        if: ${{ success() && github.event_name != 'pull_request' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/jest-cache
+            ${{ runner.temp }}/metro-cache
+          key: ${{ runner.os }}-transforms-${{ hashFiles('yarn.lock') }}-${{ github.run_id }}
 
   # Runs the agent-fix settings lock on a plain runner (no secrets), so the lock and its probes
   # are proven to execute here on every PR, not only on the first real agent run on main. The
